@@ -10,10 +10,10 @@ El panel se abre en el navegador y escucha en `127.0.0.1`. Usa SSH para ejecutar
 | --- | --- |
 | Windows | Python 3.8 o superior como `python.exe`. El formulario de acceso MySQL local requiere Python 3.13 o superior. El panel usa la biblioteca estándar de Python. |
 | Windows | PowerShell 7.4 o superior (`pwsh.exe`) y el cliente OpenSSH (`ssh.exe`) para conectarte a Vultr. |
-| MySQL local | Una instancia en ejecución y el cliente Oracle MySQL 8.x (`mysql.exe`). Para respaldar una base local antes de reemplazarla, `mysqldump.exe` debe estar junto a `mysql.exe`. |
+| MySQL local | Una instancia en ejecución y el cliente Oracle MySQL 8.x (`mysql.exe`). Si eliges guardar un respaldo previo al reemplazo, `mysqldump.exe` debe estar junto a `mysql.exe`. |
 | Vultr | Acceso SSH al servidor y las herramientas `mysql`, `mysqldump` y `mysql_config_editor` disponibles en la sesión remota. |
 
-La cuenta MySQL de Vultr debe poder exportar la base de origen, incluidas sus vistas y disparadores. La cuenta local debe poder crear la base e importar sus objetos. Para reemplazar una base local también necesita permisos para respaldarla y borrarla.
+La cuenta MySQL de Vultr debe poder exportar la base de origen, incluidas sus vistas y disparadores. La cuenta local debe poder crear la base e importar sus objetos. Para reemplazar una base existente necesita permiso para borrarla y, si activas la copia previa, también para respaldarla.
 
 ## Instalación
 
@@ -87,8 +87,11 @@ Haz doble clic en `Abrir panel.cmd` o ejecuta el siguiente comando. Con la confi
 python.exe .\panel.py --abrir
 ```
 
-- **MySQL de Vultr.** En **Descargar respaldo → Configurar acceso MySQL de Vultr**, escribe el usuario y la contraseña de MySQL y pulsa **Verificar y guardar**. El panel comprueba el acceso por SSH y guarda el perfil indicado en `perfilMySqlRemoto` en el servidor.
-- **MySQL local.** Inicia MySQL en tu PC. En **Restaurar en mi PC → Configurar acceso MySQL local**, pulsa **Verificar acceso** después de ingresar los datos. Puedes dejar la contraseña vacía si tu cuenta local funciona así. El acceso verificado dura hasta que cierres el panel.
+Al abrir el panel, el asistente te pide primero la conexión a Vultr y luego la de MySQL local. Puedes usar **Saltar** en cualquiera de los pasos y volver desde **Conexiones**.
+
+- **MySQL de Vultr.** Ingresa el usuario y la contraseña de MySQL y pulsa **Conectar y continuar**. El panel verifica el acceso por SSH y guarda el perfil indicado en `perfilMySqlRemoto` en el servidor.
+- **MySQL local.** Inicia la instancia en tu PC y conecta con tu usuario y contraseña. Puedes dejar la contraseña vacía si la cuenta local funciona así. El acceso verificado dura hasta que cierres el panel.
+- **Usar perfil guardado.** Usa los perfiles configurados en `configuracion.json` para listar las bases y operar sin volver a ingresar las credenciales.
 
 Para conservar el perfil local entre sesiones o usar Python 3.8 a 3.12, registra el perfil con el cliente de MySQL desde PowerShell. Sustituye `usuario_local` por tu usuario. Si `mysql_config_editor.exe` está fuera del `PATH`, ejecútalo con su ruta completa. El nombre del perfil debe coincidir con `perfilMySqlLocal`.
 
@@ -98,10 +101,14 @@ mysql_config_editor.exe set --login-path=respaldo-local --user=usuario_local --p
 
 ## Descargar y restaurar
 
-1. **Elige la carpeta.** Usa **Cambiar carpeta** para seleccionar una carpeta existente o escribir su ruta completa. Esa selección dura hasta cerrar el panel. Para conservarla, actualiza `carpetaCopias`.
-2. **Descarga el respaldo.** Escribe el nombre de la base en Vultr y pulsa **Descargar respaldo**. Consulta el resultado en **Actividad**. La descarga incluye tablas, datos, vistas y disparadores. Las rutinas almacenadas y los eventos quedan fuera del respaldo remoto con las opciones actuales.
-3. **Restaura en una base nueva.** En **Restaurar en mi PC**, selecciona el archivo `.sql`, escribe un nombre de base local que aún no exista y pulsa **Restaurar copia**. Usa un archivo de confianza, generado con `mysqldump` para una sola base, sin `--databases` y con el marcador final de fecha que genera `--dump-date`.
-4. **Reemplaza una base local existente cuando lo necesites.** Detén la aplicación que usa esa base, marca **Reemplazar una base existente** y escribe su nombre exacto. Antes de borrarla, el script guarda `local_antes_de_reemplazar_<base>_<fecha>.sql` junto al archivo de origen. Si falla la importación, usa esa copia para recuperar la base anterior de forma manual.
+1. **Elige la carpeta.** En **Cambiar carpeta** puedes navegar por las unidades y subcarpetas o pegar una ruta completa. La selección dura hasta cerrar el panel. Para conservarla, actualiza `carpetaCopias`.
+2. **Descarga el respaldo.** Conecta con Vultr, busca la base por nombre, selecciónala y pulsa **Descargar respaldo**. La copia incluye tablas, datos, vistas y disparadores. Las rutinas almacenadas y los eventos quedan fuera de la descarga con las opciones actuales.
+3. **Restaura en una base nueva.** Conecta con MySQL local, selecciona el archivo `.sql` y elige **Base nueva**. Escribe un nombre que aún no exista y pulsa **Restaurar copia**. Usa un archivo de confianza generado para una sola base con `mysqldump`, sin `--databases` y con el marcador de fecha de `--dump-date`.
+4. **Reemplaza una base existente.** Elige **Base existente**, busca y selecciona el destino y confirma su nombre exacto. Detén la aplicación que usa esa base antes de restaurar. El reemplazo borra y vuelve a crear la base. La casilla **Guardar un respaldo antes de reemplazar** viene desmarcada. Al activarla, el script guarda `local_antes_de_reemplazar_<base>_<fecha>.sql` junto al archivo que vas a importar. Puedes usar esa copia para recuperar manualmente la base anterior.
+
+Las listas muestran las bases visibles para la cuenta conectada que el script admite. Se excluyen las bases internas de MySQL. Los nombres admitidos pueden contener letras ASCII, dígitos, guiones y guiones bajos, hasta 64 caracteres. El primer carácter debe ser una letra, un dígito o un guion bajo.
+
+En **Actividad** puedes ver la etapa actual, el tiempo transcurrido y, durante el envío del SQL a MySQL, el porcentaje de bytes enviados. El panel confirma el resultado cuando termina el cliente. Puedes consultar el historial de la sesión y abrir el detalle de la operación más reciente.
 
 ## Uso desde PowerShell
 

@@ -47,6 +47,9 @@ param(
     [switch] $Reemplazar,
 
     [Parameter(ParameterSetName = 'Restauracion')]
+    [switch] $OmitirRespaldoPrevio,
+
+    [Parameter(ParameterSetName = 'Restauracion')]
     [string] $ConfirmarReemplazo
 )
 
@@ -59,6 +62,13 @@ if ($env:RRHH_BACKUP_PANEL -eq '1') {
 $opcionesDump = @('--single-transaction', '--quick', '--no-tablespaces', '--set-gtid-purged=OFF',
     '--hex-blob', '--comments', '--dump-date')
 
+function Write-PanelStage([string] $Etapa, [int] $Porcentaje = -1) {
+    if ($env:RRHH_BACKUP_PANEL -eq '1') {
+        $detalle = if ($Porcentaje -ge 0) { " $Porcentaje" } else { '' }
+        [Console]::WriteLine("@@PANEL_PROGRESO@@ $Etapa$detalle")
+    }
+}
+
 function Assert-DumpCompleto([IO.FileStream] $Flujo) {
     $cola = [byte[]]::new([int][Math]::Min(4096, $Flujo.Length))
     $Flujo.Position = $Flujo.Length - $cola.Length
@@ -69,7 +79,8 @@ function Assert-DumpCompleto([IO.FileStream] $Flujo) {
     }
 }
 
-function Save-Dump([string] $Directorio, [string] $Nombre, [string] $Ejecutable, [string[]] $Argumentos) {
+function Save-Dump([string] $Directorio, [string] $Nombre, [string] $Ejecutable, [string[]] $Argumentos,
+    [switch] $MostrarValidacion) {
     $marca = Get-Date -Format 'yyyy-MM-dd_HHmmssfff'
     $final = Join-Path $Directorio "${Nombre}_${marca}.sql"
     $temporal = "$final.$([Guid]::NewGuid().ToString('N')).part"
@@ -78,6 +89,7 @@ function Save-Dump([string] $Directorio, [string] $Nombre, [string] $Ejecutable,
         if ($LASTEXITCODE -ne 0) {
             throw "Falló la generación del respaldo (código $LASTEXITCODE)."
         }
+        if ($MostrarValidacion) { Write-PanelStage validar }
         $flujo = [IO.File]::OpenRead($temporal)
         try { Assert-DumpCompleto $flujo } finally { $flujo.Dispose() }
         [IO.File]::Move($temporal, $final)
@@ -98,13 +110,17 @@ if ($PSCmdlet.ParameterSetName -eq 'Descarga') {
             '-o', 'ConnectTimeout=15')
         if ($ConfigSsh) { $sshArgs += @('-F', (Get-Item -LiteralPath $ConfigSsh).FullName) }
         if ($SshSinInteraccion) { $sshArgs += @('-o', 'BatchMode=yes') }
-        Save-Dump $destino $BaseOrigen $ssh ($sshArgs + @($ServidorSsh, $remoto))
+        Write-PanelStage descargar
+        Save-Dump $destino $BaseOrigen $ssh ($sshArgs + @($ServidorSsh, $remoto)) -MostrarValidacion
     }
     return
 }
 
 if ($BaseLocal -in @('mysql', 'information_schema', 'performance_schema', 'sys')) {
     throw 'Selecciona una base de trabajo para la restauración.'
+}
+if ($OmitirRespaldoPrevio -and (-not $Reemplazar -or $ConfirmarReemplazo -cne $BaseLocal)) {
+    throw 'Para reemplazar sin respaldo, confirma exactamente el nombre de la base local.'
 }
 
 $mysql = Get-Command $MysqlExe -CommandType Application | Select-Object -First 1 -ExpandProperty Source
@@ -114,7 +130,9 @@ if ($archivoSql -isnot [IO.FileInfo] -or $archivoSql.Extension -ne '.sql') {
 }
 
 $servidorLocal = "127.0.0.1:$PuertoLocal"
-$accion = if ($Reemplazar) { 'Respaldar, borrar y restaurar la base existente' } else { 'Crear y restaurar la base' }
+$accion = if ($OmitirRespaldoPrevio) { 'Borrar y restaurar la base existente sin respaldo previo' }
+    elseif ($Reemplazar) { 'Respaldar, borrar y restaurar la base existente' }
+    else { 'Crear y restaurar la base' }
 $conexion = if ($ArchivoOpcionesLocal) {
     @("--defaults-file=$((Get-Item -LiteralPath $ArchivoOpcionesLocal).FullName)")
 } else {
@@ -127,6 +145,7 @@ $crearSql = "CREATE DATABASE $baseSql"
 
 $entrada = $archivoSql.OpenRead()
 try {
+    Write-PanelStage validar
     Assert-DumpCompleto $entrada
     $cabecera = [byte[]]::new([int][Math]::Min(65536, $entrada.Length))
     $entrada.ReadExactly($cabecera)
@@ -150,25 +169,32 @@ try {
 
         $previo = $null
         if ($Reemplazar) {
-            $dumpLocal = Join-Path (Split-Path -Parent $mysql) 'mysqldump.exe'
-            if (-not (Test-Path -LiteralPath $dumpLocal -PathType Leaf)) {
-                throw 'Se necesita mysqldump.exe junto a mysql.exe para respaldar la base local antes de reemplazarla.'
-            }
             $definicion = & $mysql @opcionesCliente --batch --skip-column-names --raw "--execute=SHOW CREATE DATABASE $baseSql"
             if ($LASTEXITCODE -ne 0 -or $definicion -isnot [string] -or $definicion -notmatch '\tCREATE DATABASE ') {
                 throw "No se pudo consultar la definición de $BaseLocal. Revisa el error de MySQL que aparece arriba."
             }
             $crearSql = ($definicion -split "`t", 2)[1]
-            $previo = Save-Dump $archivoSql.DirectoryName "local_antes_de_reemplazar_$BaseLocal" $dumpLocal `
-                ($conexion + $opcionesDump + @('--routines', '--events', $BaseLocal))
-            Write-Host "Respaldo de la base local anterior: $previo"
+            if (-not $OmitirRespaldoPrevio) {
+                Write-PanelStage respaldar
+                $dumpLocal = Join-Path (Split-Path -Parent $mysql) 'mysqldump.exe'
+                if (-not (Test-Path -LiteralPath $dumpLocal -PathType Leaf)) {
+                    throw 'Se necesita mysqldump.exe junto a mysql.exe para respaldar la base local antes de reemplazarla.'
+                }
+                $previo = Save-Dump $archivoSql.DirectoryName "local_antes_de_reemplazar_$BaseLocal" $dumpLocal `
+                    ($conexion + $opcionesDump + @('--routines', '--events', $BaseLocal))
+                Write-Host "Respaldo de la base local anterior: $previo"
+            }
         }
 
+        $baseBorrada = $false
         try {
             if ($Reemplazar) {
+                Write-PanelStage reemplazar
                 & $mysql @opcionesCliente "--execute=DROP DATABASE $baseSql"
                 if ($LASTEXITCODE -ne 0) { throw "No se pudo borrar $BaseLocal." }
+                $baseBorrada = $true
             }
+            else { Write-PanelStage crear }
             & $mysql @opcionesCliente "--execute=$crearSql"
             if ($LASTEXITCODE -ne 0) { throw "No se pudo crear $BaseLocal." }
 
@@ -181,7 +207,23 @@ try {
             }
             $cliente = [Diagnostics.Process]::Start($inicio)
             try {
-                try { $entrada.CopyTo($cliente.StandardInput.BaseStream) }
+                try {
+                    Write-PanelStage importar 0
+                    if ($env:RRHH_BACKUP_PANEL -eq '1') {
+                        $buffer = [byte[]]::new(262144)
+                        $ultimo = 0
+                        while (($leidos = $entrada.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                            $cliente.StandardInput.BaseStream.Write($buffer, 0, $leidos)
+                            $porcentaje = [int][Math]::Floor(100.0 * $entrada.Position / $entrada.Length)
+                            if ($porcentaje -ne $ultimo) {
+                                Write-PanelStage importar $porcentaje
+                                $ultimo = $porcentaje
+                            }
+                        }
+                        Write-PanelStage finalizar
+                    }
+                    else { $entrada.CopyTo($cliente.StandardInput.BaseStream) }
+                }
                 finally {
                     try { $cliente.StandardInput.Dispose() } finally { $cliente.WaitForExit() }
                 }
@@ -191,6 +233,7 @@ try {
         }
         catch {
             if ($previo) { Write-Warning "Para recuperar la base anterior, usa el respaldo $previo." }
+            elseif ($baseBorrada) { Write-Warning 'La base anterior se borró sin generar un respaldo previo.' }
             throw
         }
         Write-Output "Restauración terminada en $servidorLocal / $BaseLocal."

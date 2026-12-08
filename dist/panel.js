@@ -2,33 +2,221 @@
 
 const byId = (id) => document.getElementById(id);
 const token = document.querySelector('meta[name="panel-token"]').content;
-const source = byId('source');
-const target = byId('target');
 const backup = byId('backup');
-const replace = byId('replace');
+const targetName = byId('target-name');
+const existing = byId('existing-mode');
 const confirmation = byId('confirmation');
-const log = byId('log');
-const notice = byId('notice');
-const folderButton = byId('choose-folder');
+const setup = byId('setup');
 const folderPicker = byId('folder-picker');
-const folderOptions = byId('folder-options');
 const folderPath = byId('folder-path');
-const folderError = byId('folder-error');
-const mysqlFields = (prefix) => ({
-  user: byId(`${prefix}-mysql-user`),
-  password: byId(`${prefix}-mysql-password`),
-  button: byId(`${prefix}-mysql-save`),
-  result: byId(`${prefix}-mysql-result`),
-});
-const remoteMysql = mysqlFields('remote');
-const localMysql = mysqlFields('local');
-const sizeFormat = new Intl.NumberFormat('es', { maximumFractionDigits: 1 });
+const statusLabels = { en_curso: 'En curso', correcto: 'Completada', error: 'Falló' };
+const stageLabels = {
+  preparar: 'Preparando la operación',
+  descargar: 'Descargando el respaldo desde Vultr',
+  validar: 'Validando el archivo SQL',
+  respaldar: 'Guardando el respaldo de la base local',
+  reemplazar: 'Recreando la base local',
+  crear: 'Creando la base local',
+  importar: 'Enviando el archivo SQL a MySQL',
+  finalizar: 'Esperando la confirmación de MySQL',
+};
 const dateFormat = new Intl.DateTimeFormat('es', { dateStyle: 'short', timeStyle: 'short' });
+const numberFormat = new Intl.NumberFormat('es', { maximumFractionDigits: 1 });
 let state;
-let submitting = false;
+let wizard;
+let folderView;
+let busyAction = false;
+let connecting = false;
 let changingFolder = false;
-let savingMysql = null;
+let browsing = false;
+let browseGeneration = 0;
 let timer;
+let requestNumber = 0;
+
+class DatabasePicker {
+  constructor(prefix, disconnected, onSelect) {
+    this.root = byId(prefix + '-picker');
+    this.trigger = byId(prefix + '-trigger');
+    this.label = byId(prefix + '-value');
+    this.menu = byId(prefix + '-menu');
+    this.search = byId(prefix + '-search');
+    this.list = byId(prefix + '-options');
+    this.result = byId(prefix + '-result');
+    this.disconnected = disconnected;
+    this.onSelect = onSelect;
+    this.names = null;
+    this.matches = [];
+    this.value = '';
+    this.activeIndex = -1;
+
+    this.trigger.addEventListener('click', () => {
+      if (this.menu.hidden) this.open();
+      else this.close();
+    });
+    this.trigger.addEventListener('keydown', (event) => {
+      if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return;
+      event.preventDefault();
+      this.open(event.key === 'ArrowUp');
+    });
+    this.search.addEventListener('input', () => this.renderOptions());
+    this.search.addEventListener('keydown', (event) => this.handleKey(event));
+    this.list.addEventListener('mousedown', (event) => {
+      if (event.target.closest('[role="option"]')) event.preventDefault();
+    });
+    this.list.addEventListener('click', (event) => {
+      const option = event.target.closest('[role="option"]');
+      if (option) this.select(Number(option.dataset.index));
+    });
+    const dismiss = (event) => {
+      if (!this.root.contains(event.target)) this.close();
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    const reposition = () => {
+      if (!this.menu.hidden) this.position();
+    };
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, { passive: true });
+    window.visualViewport?.addEventListener('resize', reposition);
+    window.visualViewport?.addEventListener('scroll', reposition);
+  }
+
+  setNames(names) {
+    this.names = names;
+    if (!names?.includes(this.value)) this.value = '';
+    this.updateLabel();
+    if (!names?.length) this.close();
+    else if (!this.menu.hidden) this.renderOptions(true);
+  }
+
+  setDisabled(disabled) {
+    this.trigger.disabled = disabled || !this.names?.length;
+    if (this.trigger.disabled) this.close();
+  }
+
+  updateLabel() {
+    this.label.textContent = this.value ||
+      (this.names ? (this.names.length ? 'Selecciona una base' : 'Sin bases disponibles') : this.disconnected);
+    this.trigger.classList.toggle('has-value', Boolean(this.value));
+  }
+
+  open(fromEnd = false) {
+    if (this.trigger.disabled || !this.menu.hidden) return;
+    this.search.value = '';
+    this.menu.hidden = false;
+    this.root.classList.add('is-open');
+    this.trigger.setAttribute('aria-expanded', 'true');
+    this.search.setAttribute('aria-expanded', 'true');
+    this.renderOptions(true, fromEnd);
+    this.search.focus({ preventScroll: true });
+  }
+
+  close(returnFocus = false) {
+    if (this.menu.hidden) return;
+    this.menu.hidden = true;
+    this.root.classList.remove('is-open');
+    this.trigger.setAttribute('aria-expanded', 'false');
+    this.search.setAttribute('aria-expanded', 'false');
+    this.search.removeAttribute('aria-activedescendant');
+    if (returnFocus) this.trigger.focus({ preventScroll: true });
+  }
+
+  position() {
+    const trigger = this.trigger.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop ?? 0;
+    const bottom = top + (viewport?.height ?? window.innerHeight);
+    const above = trigger.top - top;
+    const below = bottom - trigger.bottom;
+    const menuPadding = this.menu.offsetHeight - this.list.offsetHeight + 12;
+    const preferredHeight = Math.min(220, this.list.scrollHeight);
+    const useAbove = below < menuPadding + preferredHeight && above > below;
+    const available = useAbove ? above : below;
+    this.root.classList.toggle('opens-above', useAbove);
+    this.menu.style.setProperty('--options-height', Math.max(42, Math.min(220, available - menuPadding)) + 'px');
+  }
+
+  renderOptions(preferSelection = false, fromEnd = false) {
+    const query = this.search.value.trim().toLowerCase();
+    this.matches = this.names.filter((name) => name.toLowerCase().includes(query));
+    const options = document.createDocumentFragment();
+    for (const [index, name] of this.matches.entries()) {
+      const option = document.createElement('li');
+      option.id = this.list.id + '-' + index;
+      option.dataset.index = index;
+      option.setAttribute('role', 'option');
+      option.setAttribute('aria-selected', String(name === this.value));
+      option.textContent = name;
+      options.append(option);
+    }
+    if (!this.matches.length) {
+      const empty = document.createElement('li');
+      empty.className = 'database-empty';
+      empty.setAttribute('role', 'presentation');
+      empty.textContent = 'No se encontraron bases';
+      options.append(empty);
+    }
+    this.result.textContent = query
+      ? this.matches.length + ' de ' + this.names.length + ' bases'
+      : this.names.length + (this.names.length === 1 ? ' base disponible' : ' bases disponibles');
+    this.list.replaceChildren(options);
+    this.list.scrollTop = 0;
+    this.activeIndex = -1;
+    this.position();
+    const selected = preferSelection ? this.matches.indexOf(this.value) : -1;
+    this.activate(selected >= 0 ? selected : (fromEnd ? this.matches.length - 1 : 0));
+  }
+
+  activate(index) {
+    if (!this.matches.length) {
+      this.search.removeAttribute('aria-activedescendant');
+      return;
+    }
+    this.list.children[this.activeIndex]?.classList.remove('is-active');
+    this.activeIndex = Math.max(0, Math.min(index, this.matches.length - 1));
+    const option = this.list.children[this.activeIndex];
+    option.classList.add('is-active');
+    this.search.setAttribute('aria-activedescendant', option.id);
+    const viewport = this.list.getBoundingClientRect();
+    const row = option.getBoundingClientRect();
+    if (row.top < viewport.top) this.list.scrollTop += row.top - viewport.top;
+    else if (row.bottom > viewport.bottom) this.list.scrollTop += row.bottom - viewport.bottom;
+  }
+
+  handleKey(event) {
+    if (event.isComposing) return;
+    switch (event.key) {
+      case 'ArrowDown':
+      case 'ArrowUp':
+        event.preventDefault();
+        this.activate(this.activeIndex + (event.key === 'ArrowDown' ? 1 : -1));
+        break;
+      case 'Enter':
+        event.preventDefault();
+        this.select(this.activeIndex);
+        break;
+      case 'Escape':
+        event.preventDefault();
+        this.close(true);
+        break;
+    }
+  }
+
+  select(index) {
+    const name = this.matches[index];
+    if (!name) return;
+    this.value = name;
+    this.updateLabel();
+    this.close(true);
+    this.onSelect();
+  }
+}
+
+const source = new DatabasePicker('source', 'Conecta con Vultr', updateControls);
+const target = new DatabasePicker('target', 'Conecta con MySQL local', () => {
+  updateConfirmation();
+  updateControls();
+});
 
 async function request(path, options) {
   const response = await fetch(path, options);
@@ -45,214 +233,427 @@ function post(path, data) {
   });
 }
 
-function showNotice(message, isError = false) {
-  notice.textContent = message;
-  notice.classList.toggle('error', isError);
-  notice.hidden = !message;
+function message(element, text, error = false) {
+  element.textContent = text;
+  element.hidden = !text;
+  element.classList.toggle('error', error);
 }
 
-function updateButtons() {
-  const busy = submitting || changingFolder || savingMysql !== null || state?.tarea?.estado === 'en_curso';
+function setOptions(select, rows, placeholder) {
+  const previous = select.value;
+  select.replaceChildren(new Option(placeholder, ''));
+  for (const [value, label] of rows) select.add(new Option(label, value));
+  if (rows.some(([value]) => value === previous)) select.value = previous;
+}
+
+function sameList(a, b) {
+  return a === b || (a != null && b != null && JSON.stringify(a) === JSON.stringify(b));
+}
+
+function renderDatabaseHint(connection) {
+  const remote = connection === 'remota';
+  const names = state.bases[connection];
+  const hint = byId(remote ? 'remote-hint' : 'local-hint');
+  if (!remote && !existing.checked) {
+    hint.textContent = names ? '' : 'Conecta con MySQL local para habilitar la restauración.';
+  } else if (!names) {
+    hint.textContent = 'Las bases aparecerán al verificar la conexión.';
+  } else if (!names.length) {
+    hint.textContent = 'La cuenta no tiene acceso a bases compatibles con el panel.';
+  } else {
+    hint.textContent = '';
+  }
+  hint.hidden = !hint.textContent;
+}
+
+function panelBusy() {
+  return busyAction || connecting || changingFolder || state?.tarea?.estado === 'en_curso';
+}
+
+function updateControls() {
   const config = state?.configuracion;
-  folderButton.disabled = busy || !Array.isArray(config?.carpetasCercanas);
-  byId('apply-folder').disabled = busy;
+  const disabled = !config || panelBusy();
+  const remoteReady = Array.isArray(state?.bases.remota);
+  const localReady = Array.isArray(state?.bases.local);
+  const replace = existing.checked;
+
+  byId('setup-button').disabled = disabled;
+  byId('remote-connect').disabled = disabled;
+  byId('local-connect').disabled = disabled;
+  byId('choose-folder').disabled = disabled;
+  byId('refresh').disabled = disabled;
+  source.setDisabled(disabled);
+  target.setDisabled(disabled || !replace);
+  backup.disabled = disabled || backup.options.length <= 1;
+  byId('new-mode').disabled = disabled;
+  existing.disabled = disabled;
+  targetName.disabled = disabled || replace;
+  confirmation.disabled = disabled || !replace || !target.value;
+  byId('backup-before').disabled = disabled || !replace;
+  byId('download-button').disabled = disabled || !config?.powerShellListo || !remoteReady || !source.value;
+  byId('restore-button').disabled = disabled || !config?.powerShellListo || !localReady || !backup.value ||
+    (replace ? !target.value || confirmation.value !== target.value : !targetName.value.trim());
+
+  if (wizard) {
+    const available = wizard.connection === 'remota' ? config?.sshListo : config?.mysqlListo;
+    byId('setup-submit').disabled = !available || connecting;
+    byId('saved-profile').disabled = !available || connecting;
+    for (const id of ['setup-user', 'setup-password', 'setup-skip', 'close-setup']) byId(id).disabled = connecting;
+    byId('setup-submit').textContent = connecting ? 'Conectando…' : (wizard.sequence ? 'Conectar y continuar' : 'Conectar');
+  }
+  const folderBusy = changingFolder || browsing;
+  byId('parent-folder').disabled = folderBusy || !folderView?.padre;
+  byId('folder-drives').disabled = folderBusy || byId('folder-drives').options.length <= 1;
+  byId('go-folder').disabled = folderBusy;
+  byId('apply-folder').disabled = folderBusy || !folderPath.value.trim();
   byId('cancel-folder').disabled = changingFolder;
-  byId('download-button').disabled = busy || !folderPicker.hidden || !config?.powerShellListo || !config.sshListo;
-  byId('restore-button').disabled = busy || !folderPicker.hidden || !config?.powerShellListo || !config.mysqlListo || !backup.value;
-  remoteMysql.button.disabled = busy || !folderPicker.hidden || !config?.sshListo || !config.perfilMySqlRemoto;
-  localMysql.button.disabled = busy || !folderPicker.hidden || !config?.mysqlListo || typeof config.mysqlLocalVerificado !== 'boolean';
-  remoteMysql.button.textContent = savingMysql === remoteMysql ? 'Verificando…' : 'Verificar y guardar';
-  localMysql.button.textContent = savingMysql === localMysql ? 'Verificando…' : 'Verificar acceso';
+  byId('close-folder').disabled = changingFolder;
+  for (const button of byId('folder-list').querySelectorAll('button')) button.disabled = folderBusy;
 }
 
-function render(data) {
-  const config = data.configuracion;
-  const initial = !state;
-  const oldFiles = state?.archivos;
-  const folderChanged = config.carpeta !== state?.configuracion.carpeta;
-  state = data;
-  if (initial) {
-    source.value = config.origen;
-    target.value = config.local;
-  }
-  if (folderChanged) byId('folder').textContent = config.carpeta;
-  byId('ssh-info').textContent = config.sshListo ? `Conexión SSH · ${config.ssh}` : 'Completa ssh_config para habilitar la descarga';
-  const localStatus = config.mysqlLocalVerificado ? 'Acceso local verificado' : 'Cliente MySQL disponible';
-  byId('mysql-info').textContent = `127.0.0.1:${config.puerto} · ${config.mysqlListo ? localStatus : 'Falta configurar mysql.exe'}`;
-  byId('remote-mysql-profile').textContent = config.perfilMySqlRemoto || 'de respaldo';
-  const pending = [];
-  if (!config.powerShellListo) pending.push('Configura powerShellExe en configuracion.json.');
-  if (!config.sshListo) pending.push('Completa el host y el usuario en ssh_config para conectar con Vultr.');
-  if (!config.mysqlListo) pending.push('Indica la ruta de mysql.exe en configuracion.json para restaurar.');
-  showNotice(pending.join(' '));
+function size(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1048576) return numberFormat.format(bytes / 1024) + ' KB';
+  return numberFormat.format(bytes / 1048576) + ' MB';
+}
 
-  if (folderChanged || JSON.stringify(data.archivos) !== JSON.stringify(oldFiles)) {
-    const selected = folderChanged ? '' : backup.value;
-    backup.replaceChildren(new Option(data.archivos.length ? 'Selecciona una copia' : 'No hay copias SQL en la carpeta', ''));
-    for (const file of data.archivos) {
-      const date = dateFormat.format(new Date(file.fecha * 1000));
-      const size = `${sizeFormat.format(file.bytes / 1048576)} MB`;
-      backup.add(new Option(`${file.nombre}  ·  ${size}  ·  ${date}`, file.nombre));
-    }
-    if (data.archivos.some((file) => file.nombre === selected)) backup.value = selected;
-  }
+function operationName(task) {
+  if (task.accion === 'descargar') return 'Descarga';
+  if (task.reemplazar) return 'Reemplazo';
+  return 'Restauración';
+}
 
+function renderActivity(data, previous) {
   const task = data.tarea;
-  const status = byId('task-status');
   if (task) {
-    const statuses = { en_curso: 'En curso', correcto: 'Completada', error: 'Falló' };
-    const operation = task.accion === 'descargar' ? 'Descarga' : 'Restauración';
-    const elapsed = Math.max(0, Math.round((task.fin ?? Date.now() / 1000) - task.inicio));
-    if (status.textContent !== statuses[task.estado]) status.textContent = statuses[task.estado];
-    status.className = `status ${task.estado}`;
-    byId('task-detail').textContent = `${operation} · ${task.base} · ${elapsed} s`;
-    const output = task.salida.trim() || (task.estado === 'en_curso' ? 'Ejecutando…' : 'La operación terminó.');
+    const isNewTask = task.inicio !== previous?.tarea?.inicio;
+    const status = byId('task-status');
+    const label = statusLabels[task.estado];
+    if (status.textContent !== label) status.textContent = label;
+    status.className = 'badge task-status ' + task.estado;
+    byId('task-detail').textContent = operationName(task) + ' · ' + task.base;
+    byId('task-progress').hidden = false;
+    const elapsed = Math.max(0, Math.floor((task.fin ?? Date.now() / 1000) - task.inicio));
+    const minutes = Math.floor(elapsed / 60);
+    byId('task-time').textContent = minutes ? minutes + ' min ' + (elapsed % 60) + ' s' : elapsed + ' s';
+    const stage = stageLabels[task.etapa] || stageLabels.preparar;
+    const progress = byId('progress-bar');
+    if (task.estado === 'correcto') {
+      byId('task-stage').textContent = 'Operación completada';
+      progress.value = 100;
+    } else if (task.estado === 'error') {
+      byId('task-stage').textContent = 'Se detuvo en la etapa «' + stage + '»';
+      progress.value = task.avance ?? 0;
+    } else if (task.avance !== null) {
+      byId('task-stage').textContent = stage + ' · ' + task.avance + ' %';
+      progress.value = task.avance;
+    } else {
+      byId('task-stage').textContent = stage;
+      progress.removeAttribute('value');
+    }
+    const details = byId('operation-log');
+    details.hidden = false;
+    if (isNewTask || task.estado !== previous?.tarea?.estado) details.open = task.estado === 'error';
+    const log = byId('log');
+    const output = task.salida.trim() || (task.estado === 'en_curso' ? 'Esperando la salida de la operación…' : 'Sin mensajes adicionales.');
     if (log.textContent !== output) {
       const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 25;
       log.textContent = output;
       if (follow) log.scrollTop = log.scrollHeight;
     }
   }
-  updateButtons();
+  if (!sameList(data.historial, previous?.historial) || task?.inicio !== previous?.tarea?.inicio) {
+    const recent = data.historial.filter((item) => item.inicio !== task?.inicio);
+    byId('task-history').hidden = !recent.length;
+    const list = byId('history-list');
+    list.replaceChildren();
+    for (const item of recent) {
+      const row = document.createElement('li');
+      row.className = 'spread';
+      const description = document.createElement('span');
+      description.textContent = operationName(item) + ' · ' + item.base;
+      const time = document.createElement('time');
+      const date = new Date(item.inicio * 1000);
+      time.dateTime = date.toISOString();
+      time.textContent = dateFormat.format(date);
+      description.append(time);
+      const badge = document.createElement('span');
+      badge.className = 'badge ' + item.estado;
+      badge.textContent = statusLabels[item.estado];
+      row.append(description, badge);
+      list.append(row);
+    }
+  }
+}
+
+function render(data) {
+  const previous = state;
+  const config = data.configuracion;
+  state = data;
+  if (!previous) targetName.value = config.local;
+  if (config.carpeta !== previous?.configuracion.carpeta) {
+    byId('folder').textContent = config.carpeta;
+    backup.value = '';
+  }
+  if (!sameList(data.archivos, previous?.archivos) || config.carpeta !== previous?.configuracion.carpeta) {
+    setOptions(backup, data.archivos.map((file) => [
+      file.nombre, file.nombre + ' · ' + size(file.bytes) + ' · ' + dateFormat.format(new Date(file.fecha * 1000)),
+    ]), data.archivos.length ? 'Selecciona un archivo SQL' : 'No hay archivos SQL en esta carpeta');
+    const count = byId('file-count');
+    count.textContent = data.archivos.length === 1 ? '1 archivo SQL' : data.archivos.length + ' archivos SQL';
+    count.hidden = false;
+  }
+  for (const [connection, prefix] of [['remota', 'remote'], ['local', 'local']]) {
+    const ready = Array.isArray(data.bases[connection]);
+    const status = byId(prefix + '-status');
+    status.textContent = ready ? 'Conectado' : 'Por conectar';
+    status.classList.toggle('connected', ready);
+    byId(prefix + '-connect').textContent = ready ? 'Configurar conexión' : 'Conectar';
+    if (!sameList(data.bases[connection], previous?.bases[connection])) {
+      (connection === 'remota' ? source : target).setNames(data.bases[connection]);
+      renderDatabaseHint(connection);
+      if (connection === 'local') updateConfirmation();
+    }
+  }
+  byId('remote-detail').textContent = config.sshListo ? 'SSH · ' + config.ssh : 'Configura el acceso SSH';
+  byId('local-detail').textContent = '127.0.0.1:' + config.puerto + (config.mysqlListo ? '' : ' · Falta mysql.exe');
+  const pending = [];
+  if (!config.powerShellListo) pending.push('Indica la ruta de PowerShell en configuracion.json.');
+  if (!config.sshListo) pending.push('Completa ssh_config para conectar con Vultr.');
+  if (!config.mysqlListo) pending.push('Indica la ruta de mysql.exe en configuracion.json.');
+  message(byId('notice'), pending.join(' '));
+  renderActivity(data, previous);
+  updateControls();
+  if (!previous) openSetup('remota', true);
 }
 
 async function refresh() {
   clearTimeout(timer);
+  const current = ++requestNumber;
   try {
-    render(await request('/api/estado'));
-  } catch (error) {
-    showNotice('No se pudo leer el estado del panel. Comprueba que la ventana del panel siga abierta.', true);
-  }
-  if (state?.tarea?.estado === 'en_curso') timer = setTimeout(refresh, 1500);
-}
-
-async function start(data) {
-  if (submitting || changingFolder || savingMysql || !folderPicker.hidden || !state) return;
-  submitting = true;
-  updateButtons();
-  try {
-    await post('/api/tareas', { ...data, carpeta: state.configuracion.carpeta });
-    if (data.reemplazar) {
-      replace.checked = false;
-      updateConfirmation();
-    }
-    await refresh();
-  } catch (error) {
-    await refresh();
-    showNotice(error.message, true);
+    const data = await request('/api/estado');
+    if (current === requestNumber) render(data);
+  } catch {
+    if (current === requestNumber) message(byId('notice'), 'No se pudo consultar el panel. Comprueba que la terminal siga abierta.', true);
   } finally {
-    submitting = false;
-    updateButtons();
-  }
-}
-
-function showFolderPicker(open) {
-  folderPicker.hidden = !open;
-  folderButton.setAttribute('aria-expanded', String(open));
-  folderError.hidden = true;
-  updateButtons();
-  if (open) {
-    const config = state.configuracion;
-    folderOptions.replaceChildren(new Option('Selecciona de la lista', ''));
-    for (const folder of config.carpetasCercanas) {
-      folderOptions.add(new Option(folder.nombre, folder.ruta));
-    }
-    if (config.carpetasCercanas.some((folder) => folder.ruta === config.carpeta)) folderOptions.value = config.carpeta;
-    folderPath.value = config.carpeta;
-    folderOptions.focus();
-  } else {
-    folderButton.focus();
-  }
-}
-
-async function chooseFolder(event) {
-  event.preventDefault();
-  if (changingFolder) return;
-  changingFolder = true;
-  folderError.hidden = true;
-  updateButtons();
-  let saved = false;
-  try {
-    await post('/api/carpeta', { ruta: folderPath.value });
-    saved = true;
-    await refresh();
-  } catch (error) {
-    await refresh();
-    folderError.textContent = error.message;
-    folderError.hidden = false;
-  } finally {
-    changingFolder = false;
-    if (saved) showFolderPicker(false);
-    else updateButtons();
-  }
-}
-
-async function submitMysql(event, fields, endpoint, success) {
-  event.preventDefault();
-  if (fields.button.disabled) return;
-  const data = { usuario: fields.user.value, contrasena: fields.password.value };
-  fields.password.value = '';
-  fields.user.disabled = true;
-  fields.password.disabled = true;
-  fields.result.hidden = true;
-  savingMysql = fields;
-  updateButtons();
-  try {
-    await post(endpoint, data);
-    if (fields === localMysql) await refresh();
-    fields.result.textContent = success;
-    fields.result.classList.remove('error');
-  } catch (error) {
-    fields.result.textContent = error.message;
-    fields.result.classList.add('error');
-  } finally {
-    data.contrasena = '';
-    fields.user.disabled = false;
-    fields.password.disabled = false;
-    fields.result.hidden = false;
-    savingMysql = null;
-    updateButtons();
+    if (current === requestNumber && (!state || state.tarea?.estado === 'en_curso')) timer = setTimeout(refresh, 900);
   }
 }
 
 function updateConfirmation() {
-  byId('replace-panel').hidden = !replace.checked;
-  confirmation.disabled = !replace.checked;
-  confirmation.required = replace.checked;
-  if (!replace.checked) confirmation.value = '';
+  const selected = target.value;
+  byId('confirmation-label').textContent = selected ? 'Escribe «' + selected + '» para confirmar' : 'Escribe el nombre exacto de la base';
+  if (!selected || confirmation.dataset.target !== selected || !existing.checked) confirmation.value = '';
+  confirmation.dataset.target = selected;
+}
+
+function restoreMode() {
+  byId('new-label').hidden = existing.checked;
+  targetName.hidden = existing.checked;
+  targetName.required = !existing.checked;
+  byId('existing-label').hidden = !existing.checked;
+  byId('existing-picker').hidden = !existing.checked;
+  byId('replace-panel').hidden = !existing.checked;
+  updateConfirmation();
+  if (state) renderDatabaseHint('local');
+  updateControls();
+}
+
+async function start(data) {
+  if (!state || panelBusy()) return;
+  busyAction = true;
+  updateControls();
+  try {
+    await post('/api/tareas', { ...data, carpeta: state.configuracion.carpeta });
+    if (data.reemplazar) {
+      confirmation.value = '';
+      byId('backup-before').checked = false;
+    }
+    await refresh();
+    byId('activity').scrollIntoView({ block: 'nearest' });
+  } catch (error) {
+    message(byId('notice'), error.message, true);
+  } finally {
+    busyAction = false;
+    updateControls();
+  }
+}
+
+function openSetup(connection, sequence = false) {
+  wizard = { connection, sequence };
+  const remote = connection === 'remota';
+  byId('setup-step').textContent = sequence ? (remote ? 'Paso 1 de 2' : 'Paso 2 de 2') : 'Conexión MySQL';
+  byId('setup-title').textContent = remote ? 'Conecta con Vultr' : 'Conecta con MySQL local';
+  const hint = byId('setup-hint');
+  if (remote) {
+    hint.textContent = state.configuracion.sshListo
+      ? 'Verifica la cuenta de MySQL para ver las bases disponibles. Se guardará el perfil en Vultr.'
+      : 'Completa ssh_config y verifica la huella de tu servidor antes de conectar.';
+  } else {
+    hint.textContent = state.configuracion.mysqlListo
+      ? 'Usa la cuenta de tu MySQL local. Estos datos se usan durante esta sesión.'
+      : 'Configura la ruta de mysql.exe e inicia tu instancia de MySQL local.';
+  }
+  byId('setup-user').value = '';
+  byId('setup-password').value = '';
+  byId('setup-password').required = remote;
+  byId('setup-skip').textContent = sequence ? 'Saltar' : 'Cerrar';
+  setup.querySelector('.setup-progress').hidden = !sequence;
+  setup.querySelectorAll('.setup-progress span')[1].classList.toggle('current', !remote);
+  message(byId('setup-result'), '');
+  if (!setup.open) setup.showModal();
+  updateControls();
+  byId('setup-user').focus();
+}
+
+function advanceSetup() {
+  if (wizard.sequence && wizard.connection === 'remota') openSetup('local', true);
+  else setup.close();
+}
+
+async function connect(useProfile) {
+  if (connecting || !wizard) return;
+  const connection = wizard.connection;
+  connecting = true;
+  message(byId('setup-result'), '');
+  updateControls();
+  try {
+    if (useProfile) {
+      await post('/api/mysql/bases', { conexion: connection });
+    } else {
+      const password = byId('setup-password');
+      const pending = post(connection === 'remota' ? '/api/mysql/remoto' : '/api/mysql/local',
+        { usuario: byId('setup-user').value, contrasena: password.value });
+      password.value = '';
+      await pending;
+    }
+    await refresh();
+    advanceSetup();
+  } catch (error) {
+    message(byId('setup-result'), error.message, true);
+  } finally {
+    connecting = false;
+    updateControls();
+    if (setup.open) byId('setup-user').focus();
+  }
+}
+
+async function browse(route) {
+  if (!route || browsing) return;
+  const generation = ++browseGeneration;
+  browsing = true;
+  message(byId('folder-error'), '');
+  updateControls();
+  try {
+    const result = await post('/api/carpetas', { ruta: route });
+    if (generation !== browseGeneration || !folderPicker.open) return;
+    folderView = result;
+    folderPath.value = folderView.ruta;
+    byId('folder-drives').value = folderView.ruta.slice(0, 3).toUpperCase();
+    const list = byId('folder-list');
+    list.replaceChildren();
+    if (!folderView.carpetas.length) {
+      const empty = document.createElement('li');
+      empty.className = 'empty';
+      empty.textContent = 'Esta carpeta no contiene subcarpetas.';
+      list.append(empty);
+    }
+    for (const folder of folderView.carpetas) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = folder.nombre;
+      const arrow = document.createElement('span');
+      arrow.textContent = '›';
+      arrow.setAttribute('aria-hidden', 'true');
+      button.append(arrow);
+      button.addEventListener('click', async () => {
+        await browse(folder.ruta);
+        if (folderPicker.open) folderPath.focus();
+      });
+      item.append(button);
+      list.append(item);
+    }
+  } catch (error) {
+    if (generation === browseGeneration && folderPicker.open) message(byId('folder-error'), error.message, true);
+  } finally {
+    if (generation === browseGeneration) {
+      browsing = false;
+      updateControls();
+    }
+  }
+}
+
+function openFolder() {
+  browseGeneration += 1;
+  browsing = false;
+  folderView = null;
+  folderPath.value = state.configuracion.carpeta;
+  byId('folder-list').replaceChildren();
+  setOptions(byId('folder-drives'), state.configuracion.unidades.map((drive) => [drive, drive]), 'Unidades');
+  folderPicker.showModal();
+  browse(folderPath.value);
+}
+
+async function chooseFolder() {
+  if (changingFolder || browsing) return;
+  changingFolder = true;
+  message(byId('folder-error'), '');
+  updateControls();
+  try {
+    await post('/api/carpeta', { ruta: folderPath.value });
+    await refresh();
+    folderPicker.close();
+  } catch (error) {
+    message(byId('folder-error'), error.message, true);
+  } finally {
+    changingFolder = false;
+    updateControls();
+  }
 }
 
 byId('download').addEventListener('submit', (event) => {
   event.preventDefault();
   start({ accion: 'descargar', base: source.value });
 });
-
 byId('restore').addEventListener('submit', (event) => {
   event.preventDefault();
-  if (replace.checked && confirmation.value !== target.value) {
-    showNotice('Escribe exactamente el nombre de la base local para confirmar el reemplazo.', true);
-    confirmation.focus();
-    return;
-  }
-  start({ accion: 'restaurar', base: target.value, archivo: backup.value, reemplazar: replace.checked, confirmacion: confirmation.value });
+  start({
+    accion: 'restaurar',
+    base: existing.checked ? target.value : targetName.value.trim(),
+    archivo: backup.value,
+    reemplazar: existing.checked,
+    confirmacion: confirmation.value,
+    respaldoPrevio: byId('backup-before').checked,
+  });
+});
+byId('new-mode').addEventListener('change', () => { byId('backup-before').checked = false; restoreMode(); });
+existing.addEventListener('change', restoreMode);
+for (const control of [targetName, confirmation, backup]) control.addEventListener('input', updateControls);
+
+byId('setup-button').addEventListener('click', () => openSetup('remota', true));
+byId('remote-connect').addEventListener('click', () => openSetup('remota'));
+byId('local-connect').addEventListener('click', () => openSetup('local'));
+byId('setup-form').addEventListener('submit', (event) => { event.preventDefault(); connect(false); });
+byId('saved-profile').addEventListener('click', () => connect(true));
+byId('setup-skip').addEventListener('click', advanceSetup);
+byId('close-setup').addEventListener('click', () => setup.close());
+setup.addEventListener('cancel', (event) => { if (connecting) event.preventDefault(); });
+setup.addEventListener('close', () => {
+  if (setup.open) return;
+  wizard = null;
+  byId('setup-password').value = '';
+  updateControls();
 });
 
-replace.addEventListener('change', updateConfirmation);
-backup.addEventListener('change', updateButtons);
-byId('remote-mysql-form').addEventListener('submit', (event) => submitMysql(
-  event, remoteMysql, '/api/mysql/remoto', 'Acceso verificado. El perfil está listo para descargar respaldos.',
-));
-byId('local-mysql-form').addEventListener('submit', (event) => submitMysql(
-  event, localMysql, '/api/mysql/local', 'Acceso local verificado. Puedes restaurar con esta cuenta.',
-));
-folderButton.addEventListener('click', () => showFolderPicker(folderPicker.hidden));
-byId('cancel-folder').addEventListener('click', () => showFolderPicker(false));
-byId('folder-form').addEventListener('submit', chooseFolder);
-folderOptions.addEventListener('change', () => {
-  if (folderOptions.value) folderPath.value = folderOptions.value;
-});
-folderPath.addEventListener('input', () => {
-  if (folderOptions.value !== folderPath.value) folderOptions.value = '';
-});
+byId('choose-folder').addEventListener('click', openFolder);
+byId('close-folder').addEventListener('click', () => folderPicker.close());
+byId('cancel-folder').addEventListener('click', () => folderPicker.close());
+byId('apply-folder').addEventListener('click', chooseFolder);
+byId('folder-navigation').addEventListener('submit', (event) => { event.preventDefault(); browse(folderPath.value); });
+byId('parent-folder').addEventListener('click', () => browse(folderView?.padre));
+byId('folder-drives').addEventListener('change', (event) => browse(event.target.value));
+folderPath.addEventListener('input', updateControls);
+folderPicker.addEventListener('cancel', (event) => { if (changingFolder) event.preventDefault(); });
 byId('refresh').addEventListener('click', refresh);
 refresh();

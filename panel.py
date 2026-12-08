@@ -1,6 +1,6 @@
 import argparse
-import codecs
 from contextlib import contextmanager
+import ctypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -9,6 +9,7 @@ import re
 import secrets
 import shlex
 import shutil
+import string
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,10 @@ import webbrowser
 
 ROOT = Path(__file__).resolve().parent
 BASE = re.compile(r'[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}')
+SYSTEM_DATABASES = {'mysql', 'information_schema', 'performance_schema', 'sys'}
+LIST_DATABASES = ('--batch', '--skip-column-names', '--default-character-set=utf8mb4',
+                  '--execute=SHOW DATABASES')
+PROGRESS = re.compile(r'@@PANEL_PROGRESO@@ ([a-z]+)(?: (\d{1,3}))?')
 ANSI_CONTROL = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
 UNKNOWN_HOST_KEY = re.compile(r'(?m)^No [^\r\n]+ host key is known for [^\r\n]+')
 ASSETS = {
@@ -47,8 +52,9 @@ if [ -e "$login_file" ]; then
     original=$(sha256sum < "$staged")
 fi
 export MYSQL_TEST_LOGIN_FILE="$staged"
-mysql_config_editor set --login-path="$1" --user="$2" --password --skip-warn || exit 20
-mysql --no-defaults --login-path="$1" --connect-timeout=8 --batch --execute='SELECT 1' || exit 21
+mysql_config_editor set --login-path="$1" --user="$2" --password --skip-warn >&2 || exit 20
+mysql --no-defaults --login-path="$1" --connect-timeout=8 --batch --skip-column-names \
+    --default-character-set=utf8mb4 --execute='SHOW DATABASES' || exit 21
 [ ! -L "$login_file" ] || exit 22
 current=''
 if [ -e "$login_file" ]; then
@@ -77,6 +83,34 @@ def mysql_credentials(data):
 def mysql_option_value(value):
     escaped = value.replace('\\', '\\\\').replace('"', '\\"')
     return f'"{escaped}"'
+
+
+def database_names(output):
+    names = set(output.decode('utf-8', errors='replace').splitlines())
+    return sorted((name for name in names if BASE.fullmatch(name) and name.lower() not in SYSTEM_DATABASES),
+                  key=str.casefold)
+
+
+def folder_path(route):
+    if not isinstance(route, str) or not route.strip():
+        raise ValueError('Elige una carpeta o escribe su ruta.')
+    candidate = Path(route.strip())
+    if not candidate.is_absolute() or not re.fullmatch(r'[A-Za-z]:', candidate.drive):
+        raise ValueError(r'Usa una ruta completa con letra de unidad, como D:\Respaldos.')
+    try:
+        folder = candidate.resolve(strict=True)
+        if not folder.is_dir() or not re.fullmatch(r'[A-Za-z]:', folder.drive):
+            raise ValueError('La ruta debe apuntar a una carpeta en una unidad de Windows.')
+    except (OSError, RuntimeError) as error:
+        raise ValueError('No se pudo acceder a la carpeta seleccionada.') from error
+    return folder
+
+
+def windows_drives():
+    if os.name != 'nt':
+        return []
+    mask = ctypes.windll.kernel32.GetLogicalDrives()
+    return [f'{letter}:\\' for index, letter in enumerate(string.ascii_uppercase) if mask & (1 << index)]
 
 
 @contextmanager
@@ -110,8 +144,10 @@ class Panel:
         self.token = secrets.token_urlsafe(32)
         self.lock = threading.Lock()
         self.job = None
+        self.history = []
         self.saving_mysql = False
         self.local_credentials = None
+        self.databases = {'remota': None, 'local': None}
 
     def ssh_ready(self):
         if not self.ssh_config.is_file():
@@ -144,14 +180,19 @@ class Panel:
     def state(self):
         with self.lock:
             job = dict(self.job) if self.job else None
+            history = list(self.history)
+            databases = dict(self.databases)
             folder = self.folder
             local_verified = self.local_credentials is not None
         return {
             'tarea': job,
+            'historial': history,
+            'bases': databases,
             'archivos': self.backups(folder),
             'configuracion': {
                 'carpeta': str(folder),
                 'carpetasCercanas': self.nearby_folders(),
+                'unidades': windows_drives(),
                 'ssh': self.config['servidorSsh'],
                 'sshListo': self.ssh_ready(),
                 'perfilMySqlRemoto': self.config['perfilMySqlRemoto'],
@@ -170,14 +211,18 @@ class Panel:
         if self.job and self.job['estado'] == 'en_curso':
             raise PanelBusy('Espera a que termine la operación en curso.')
 
-    def save_remote_mysql(self, data):
-        user, password = mysql_credentials(data)
-        if not password:
-            raise ValueError('Escribe la contraseña de MySQL de Vultr.')
-        secret = password.encode('utf-8')
-        if len(secret) > 79:
-            raise ValueError('mysql_config_editor admite hasta 79 bytes en el campo de contraseña.')
+    @contextmanager
+    def connecting(self):
+        with self.lock:
+            self.ensure_idle()
+            self.saving_mysql = True
+        try:
+            yield
+        finally:
+            with self.lock:
+                self.saving_mysql = False
 
+    def remote_query(self, arguments, secret=None):
         alias = self.config['servidorSsh']
         profile = self.config['perfilMySqlRemoto']
         if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', alias) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', profile):
@@ -187,24 +232,17 @@ class Panel:
         ssh = shutil.which('ssh.exe')
         if not ssh:
             raise ValueError('Se necesita el cliente OpenSSH de Windows.')
-        remote = shlex.join(['sh', '-c', SAVE_MYSQL_PROFILE, 'guardar-perfil', profile, user])
+        remote = shlex.join(arguments(profile))
         command = [ssh, '-F', str(self.ssh_config), '-T', '-o', 'StrictHostKeyChecking=yes', '-o', 'BatchMode=yes',
                    '-o', 'ClearAllForwardings=yes', '-o', 'ForwardAgent=no', '-o', 'ConnectTimeout=8', alias, remote]
-
-        with self.lock:
-            self.ensure_idle()
-            self.saving_mysql = True
         try:
             result = subprocess.run(
-                command, input=secret + b'\n', stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                command, input=secret + b'\n' if secret is not None else b'',
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 creationflags=subprocess.CREATE_NO_WINDOW, timeout=30,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise ValueError('No se completó la conexión con Vultr. Vuelve a intentarlo.') from error
-        finally:
-            with self.lock:
-                self.saving_mysql = False
-
         if result.returncode:
             errors = {
                 21: 'MySQL no pudo iniciar sesión con esos datos. Revisa el usuario y la contraseña de Vultr.',
@@ -212,23 +250,40 @@ class Panel:
                 23: 'En Vultr se necesitan mysql y mysql_config_editor.',
                 255: 'SSH no pudo entrar a Vultr. Revisa la clave SSH y la huella del servidor.',
             }
-            raise ValueError(errors.get(result.returncode, 'Vultr no pudo guardar el perfil MySQL.'))
+            fallback = ('Vultr no pudo guardar el perfil MySQL.' if secret is not None else
+                        'El perfil MySQL de Vultr no pudo listar las bases. Verifica las credenciales.')
+            raise ValueError(errors.get(result.returncode, fallback))
+        return database_names(result.stdout)
 
-    def verify_local_mysql(self, data):
-        credentials = mysql_credentials(data)
+    def save_remote_mysql(self, data):
+        user, password = mysql_credentials(data)
+        if not password:
+            raise ValueError('Escribe la contraseña de MySQL de Vultr.')
+        secret = password.encode('utf-8')
+        if len(secret) > 79:
+            raise ValueError('mysql_config_editor admite hasta 79 bytes en el campo de contraseña.')
+        with self.connecting():
+            names = self.remote_query(lambda profile: [
+                'sh', '-c', SAVE_MYSQL_PROFILE, 'guardar-perfil', profile, user,
+            ], secret)
+            with self.lock:
+                self.databases['remota'] = names
+        return names
+
+    def local_query(self, credentials):
         mysql = shutil.which(self.config['mysqlExe'])
         if not mysql:
             raise ValueError('Configura la ruta de mysql.exe en configuracion.json.')
         port = self.config['puertoMySqlLocal']
-        with self.lock:
-            self.ensure_idle()
-            self.saving_mysql = True
         try:
             with local_mysql_options(credentials) as (options, env):
+                profile = self.config['perfilMySqlLocal']
+                connection = ([f'--defaults-file={options}'] if options else
+                              ['--no-defaults', f'--login-path={profile}'])
                 result = subprocess.run(
-                    [mysql, f'--defaults-file={options}', '--protocol=TCP', '--host=127.0.0.1', f'--port={port}',
-                     '--connect-timeout=8', '--batch', '--execute=SELECT 1'],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                    [mysql, *connection, '--protocol=TCP', '--host=127.0.0.1', f'--port={port}',
+                     '--connect-timeout=8', *LIST_DATABASES],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     env={**os.environ, **env}, creationflags=subprocess.CREATE_NO_WINDOW, timeout=15,
                 )
             if result.returncode:
@@ -237,27 +292,57 @@ class Panel:
                 if b'2003' in result.stderr:
                     raise ValueError(f'Inicia MySQL local y comprueba que escucha en el puerto {port}.')
                 raise ValueError('MySQL local no pudo verificar el acceso. Revisa la conexión y la configuración.')
-            with self.lock:
-                self.local_credentials = credentials
         except (OSError, subprocess.TimeoutExpired) as error:
             raise ValueError('No se pudo verificar la conexión con MySQL local.') from error
-        finally:
+        return database_names(result.stdout)
+
+    def verify_local_mysql(self, data):
+        credentials = mysql_credentials(data)
+        with self.connecting():
+            names = self.local_query(credentials)
             with self.lock:
-                self.saving_mysql = False
+                self.local_credentials = credentials
+                self.databases['local'] = names
+        return names
+
+    def load_databases(self, data):
+        connection = data.get('conexion')
+        if connection not in ('remota', 'local'):
+            raise ValueError('Elige la conexión a consultar.')
+        with self.connecting():
+            if connection == 'remota':
+                names = self.remote_query(lambda profile: [
+                    'mysql', '--no-defaults', f'--login-path={profile}', '--connect-timeout=8', *LIST_DATABASES,
+                ])
+            else:
+                names = self.local_query(None)
+            with self.lock:
+                if connection == 'local':
+                    self.local_credentials = None
+                self.databases[connection] = names
+        return names
+
+    def browse_folders(self, data):
+        folder = folder_path(data.get('ruta'))
+        children = []
+        try:
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir():
+                            children.append({'nombre': entry.name, 'ruta': entry.path})
+                    except OSError:
+                        continue
+        except OSError as error:
+            raise ValueError('No se pudo leer el contenido de esta carpeta.') from error
+        return {
+            'ruta': str(folder),
+            'padre': str(folder.parent) if folder != folder.parent else None,
+            'carpetas': sorted(children, key=lambda entry: entry['nombre'].casefold()),
+        }
 
     def change_folder(self, data):
-        route = data.get('ruta') if isinstance(data, dict) else None
-        if not isinstance(route, str) or not route.strip():
-            raise ValueError('Elige una carpeta o escribe su ruta.')
-        candidate = Path(route.strip())
-        if not candidate.is_absolute() or not re.fullmatch(r'[A-Za-z]:', candidate.drive):
-            raise ValueError(r'Usa una ruta completa con letra de unidad, como D:\Respaldos.')
-        try:
-            folder = candidate.resolve(strict=True)
-            if not folder.is_dir():
-                raise ValueError('La ruta debe apuntar a una carpeta existente.')
-        except (OSError, RuntimeError) as error:
-            raise ValueError('No se pudo acceder a la carpeta seleccionada.') from error
+        folder = folder_path(data.get('ruta'))
         with self.lock:
             self.ensure_idle()
             self.folder = folder
@@ -278,6 +363,8 @@ class Panel:
         if action == 'descargar':
             if not self.ssh_ready():
                 raise ValueError('Completa ssh_config antes de descargar.')
+            if name not in (self.databases['remota'] or ()):
+                raise ValueError('Conecta con Vultr y selecciona una de las bases disponibles.')
             return command + [
                 '-BaseOrigen', name, '-Carpeta', str(self.folder), '-ConfigSsh', str(self.ssh_config),
                 '-ServidorSsh', self.config['servidorSsh'], '-PerfilRemoto', self.config['perfilMySqlRemoto'],
@@ -285,7 +372,7 @@ class Panel:
             ]
         if action != 'restaurar':
             raise ValueError('Operación inválida.')
-        if name.lower() in {'mysql', 'information_schema', 'performance_schema', 'sys'}:
+        if name.lower() in SYSTEM_DATABASES:
             raise ValueError('Selecciona una base de trabajo.')
         mysql = shutil.which(self.config['mysqlExe'])
         if not mysql:
@@ -298,9 +385,16 @@ class Panel:
             '-PuertoLocal', str(self.config['puertoMySqlLocal']), '-PerfilLocal', self.config['perfilMySqlLocal'],
         ]
         if data.get('reemplazar') is True:
+            if name not in (self.databases['local'] or ()):
+                raise ValueError('Conecta con MySQL local y selecciona una base existente de la lista.')
             if data.get('confirmacion') != name:
                 raise ValueError('Escribe exactamente el nombre de la base para confirmar el reemplazo.')
+            backup = data.get('respaldoPrevio', True)
+            if type(backup) is not bool:
+                raise ValueError('Indica si deseas guardar un respaldo previo.')
             command += ['-Reemplazar', '-ConfirmarReemplazo', name]
+            if not backup:
+                command.append('-OmitirRespaldoPrevio')
         return command
 
     def start(self, data):
@@ -309,14 +403,15 @@ class Panel:
             command = self.command(data)
             self.job = {
                 'estado': 'en_curso', 'accion': data['accion'], 'base': data['base'],
-                'inicio': time.time(), 'salida': '',
+                'inicio': time.time(), 'salida': '', 'etapa': 'preparar', 'avance': None,
+                'reemplazar': data.get('reemplazar') is True,
+                'respaldoPrevio': data.get('respaldoPrevio', True),
             }
             credentials = self.local_credentials if data['accion'] == 'restaurar' else None
             threading.Thread(target=self.run, args=(command, credentials), daemon=False).start()
 
     def run(self, command, credentials):
         result = 1
-        decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
         try:
             with local_mysql_options(credentials) as (options, env):
                 if options:
@@ -326,9 +421,15 @@ class Panel:
                     stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW,
                     env={**os.environ, **env, 'RRHH_BACKUP_PANEL': '1', 'NO_COLOR': '1'},
                 ) as process:
-                    while chunk := process.stdout.read1(4096):
-                        self.append(decoder.decode(chunk))
-                    self.append(decoder.decode(b'', final=True))
+                    for line in process.stdout:
+                        message = line.decode('utf-8', errors='replace')
+                        progress = PROGRESS.fullmatch(message.strip())
+                        if progress:
+                            stage, percent = progress.groups()
+                            with self.lock:
+                                self.job.update(etapa=stage, avance=int(percent) if percent is not None else None)
+                        else:
+                            self.append(message)
                     result = process.wait()
         except (OSError, ValueError) as error:
             result = 1
@@ -348,10 +449,17 @@ class Panel:
                     )
                 if result and self.job['accion'] == 'restaurar' and 'ERROR 1045' in output:
                     output = (
-                        'MySQL local rechazó la conexión. En «Restaurar en mi PC», abre «Configurar acceso MySQL local» '
-                        'y pulsa «Verificar acceso» con los datos de tu conexión local.\n\n' + output
+                        'MySQL local rechazó la conexión. Abre «Conexiones», revisa las credenciales de '
+                        'MySQL local y vuelve a conectar.\n\n' + output
                     )
                 self.job.update(estado='correcto' if result == 0 else 'error', fin=time.time(), codigo=result, salida=output)
+                if result == 0 and self.job['accion'] == 'restaurar' and self.databases['local'] is not None:
+                    names = {*self.databases['local'], self.job['base']}
+                    self.databases['local'] = sorted(names, key=str.casefold)
+                self.history = [
+                    {key: value for key, value in self.job.items() if key != 'salida'},
+                    *self.history[:7],
+                ]
 
     def append(self, message):
         with self.lock:
@@ -397,7 +505,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.local_host():
             return
-        if self.path not in ('/api/tareas', '/api/carpeta', '/api/mysql/remoto', '/api/mysql/local'):
+        if self.path not in ('/api/tareas', '/api/carpeta', '/api/carpetas',
+                             '/api/mysql/remoto', '/api/mysql/local', '/api/mysql/bases'):
             self.json(404, {'error': 'Ruta desconocida.'})
             return
         token = self.headers.get('X-Panel-Token', '').encode('utf-8')
@@ -409,15 +518,19 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < size <= 8192 or self.headers.get_content_type() != 'application/json':
                 raise ValueError('Solicitud inválida.')
             data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict):
+                raise ValueError('Solicitud inválida.')
             if self.path == '/api/carpeta':
                 self.server.panel.change_folder(data)
                 self.json(200, {'actualizada': True})
+            elif self.path == '/api/carpetas':
+                self.json(200, self.server.panel.browse_folders(data))
+            elif self.path == '/api/mysql/bases':
+                self.json(200, {'bases': self.server.panel.load_databases(data)})
             elif self.path == '/api/mysql/remoto':
-                self.server.panel.save_remote_mysql(data)
-                self.json(200, {'guardado': True})
+                self.json(200, {'guardado': True, 'bases': self.server.panel.save_remote_mysql(data)})
             elif self.path == '/api/mysql/local':
-                self.server.panel.verify_local_mysql(data)
-                self.json(200, {'verificado': True})
+                self.json(200, {'verificado': True, 'bases': self.server.panel.verify_local_mysql(data)})
             else:
                 self.server.panel.start(data)
                 self.json(202, {'iniciada': True})

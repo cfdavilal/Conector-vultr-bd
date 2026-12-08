@@ -42,10 +42,10 @@ OpenSSH de Windows. Con ssh-agent iniciado, ejecuta en PowerShell:
     ssh-add 'C:\ruta\a\tu_clave_privada'
     ssh -F .\ssh_config -o BatchMode=yes vultr-rrhh exit
 
-En el panel, abre «Configurar acceso MySQL de Vultr» en la tarjeta de
-descarga. Introduce tu usuario y contraseña MySQL y pulsa «Verificar y
-guardar». La contraseña viaja por SSH al servidor. El panel limpia el
-campo y guarda el perfil de MySQL en Vultr tras comprobar el acceso.
+El primer paso del asistente configura el acceso MySQL de Vultr. Introduce
+tu usuario y contraseña de MySQL y pulsa «Conectar y continuar». El panel
+comprueba el acceso por SSH, lista las bases y guarda el perfil en Vultr.
+Puedes usar «Saltar» y volver después desde «Conexiones».
 
 También puedes configurar el perfil desde una sesión SSH en Vultr. El dump
 usa Oracle MySQL 8.x y la conexión local del servidor de Vultr.
@@ -56,9 +56,9 @@ usa Oracle MySQL 8.x y la conexión local del servidor de Vultr.
 
 2. CONFIGURAR MYSQL LOCAL
 
-Inicia tu instancia de MySQL local. En la tarjeta «Restaurar en mi PC», abre
-«Configurar acceso MySQL local», ingresa los datos de tu conexión local y
-pulsa «Verificar acceso». Si la cuenta funciona sin contraseña, deja ese
+Inicia tu instancia de MySQL local. En el segundo paso del asistente,
+ingresa los datos de tu conexión local y pulsa «Conectar y continuar».
+Si la cuenta funciona sin contraseña, deja ese
 campo vacío. La cuenta verificada se usa hasta que cierres el panel. Este
 formulario requiere Python 3.13 o superior. Los clientes reciben los datos
 en un archivo temporal privado de Windows, que el panel elimina al terminar.
@@ -75,26 +75,27 @@ respaldar y borrar esa base. Usa cuentas y permisos adecuados a cada entorno.
 
 3. USAR EL PANEL
 
-Carpeta de copias. Pulsa «Cambiar carpeta», elige de la lista o pega la ruta
-completa de una carpeta existente y pulsa «Usar esta carpeta». El panel
+Carpeta de copias. Pulsa «Cambiar carpeta», navega por las unidades o pega
+la ruta completa de una carpeta existente y pulsa «Usar esta carpeta». El panel
 muestra la ruta elegida y los archivos SQL que contiene.
 La selección dura mientras el panel esté abierto. Al reiniciarlo se abre
 la carpeta de configuracion.json, que inicialmente es ../pre-production.
 
-Descargar. Escribe la base de Vultr y pulsa «Descargar respaldo». El archivo
+Descargar. Busca y selecciona la base de Vultr y pulsa «Descargar respaldo». El archivo
 .sql con fecha se guarda en la carpeta seleccionada.
 La descarga incluye tablas, datos, vistas y disparadores. Los procedimientos
 almacenados y los eventos requieren opciones y permisos adicionales.
 
-Restaurar. Elige un SQL de la lista y pon un nombre de base local, por ejemplo
-rrhh_prueba. La lista muestra los .sql con contenido de la carpeta de copias. Usa archivos
+Restaurar. Elige un SQL de la lista y selecciona «Base nueva» o «Base existente».
+La lista muestra los .sql con contenido de la carpeta de copias. Usa archivos
 de confianza generados con mysqldump para una sola base, sin --databases.
 La restauración se conecta por TCP a 127.0.0.1 y usa el puerto local indicado.
 
-Reemplazar. Detén la aplicación que usa la base. Marca la opción y escribe
-exactamente el nombre de la base local. El panel guarda un archivo
+Reemplazar. Detén la aplicación que usa la base. Busca el destino en
+«Base existente» y escribe exactamente su nombre. La casilla de respaldo
+previo viene desmarcada. Si la activas, el panel guarda
 local_antes_de_reemplazar_...sql antes del borrado. Si falla la importación,
-conserva ese archivo para recuperar la base anterior.
+puedes usar ese archivo para recuperar la base anterior de forma manual.
 
 Edita configuracion.json para cambiar la carpeta, los nombres iniciales,
 los perfiles o los puertos. Reinicia el panel después de editar ese archivo.

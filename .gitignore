@@ -1,0 +1,6 @@
+/KEYS/
+/configuracion.json
+/ssh_config
+*.sql
+*.sql.gz
+__pycache__/

@@ -1,0 +1,102 @@
+PANEL LOCAL DE RESPALDOS MYSQL
+==============================
+
+Abre «Abrir panel.cmd» con doble clic. Se abrirá el navegador en
+http://127.0.0.1:8765/. Si prefieres la terminal, desde esta carpeta ejecuta
+«python.exe panel.py --abrir». El panel solo escucha en 127.0.0.1.
+Mantén abierta la ventana de la terminal hasta que termine la operación.
+
+Requisitos en Windows
+  - Python 3.8 o superior, disponible como python.exe.
+  - PowerShell 7.4 o superior y OpenSSH para descargar.
+  - mysql.exe de Oracle MySQL 8.x para restaurar. La configuración inicial
+    usa el cliente de Laragon instalado en este PC. Si cambias de cliente,
+    actualiza mysqlExe en configuracion.json. Usa dos barras inversas en
+    cada separador de una ruta JSON, como «C:\\ruta\\a\\mysql.exe».
+  - mysqldump.exe junto a mysql.exe si vas a reemplazar una base existente.
+
+1. CONFIGURAR VULTR UNA VEZ
+
+Abre ssh_config con el Bloc de notas. Copia el host, el usuario SSH y el
+puerto que usas en Termius. Si tu archivo de Termius es una clave privada
+compatible con OpenSSH, pon su ruta en IdentityFile, entre comillas si
+tiene espacios. Conserva la clave en su ubicación privada.
+
+Para verificar la huella ED25519, ejecuta este comando desde una sesión de
+confianza en Termius o desde «View Console» de tu instancia en Vultr:
+
+    ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+
+Desde PowerShell de Windows, en esta carpeta, conéctate por primera vez:
+
+    ssh -F .\ssh_config -o StrictHostKeyChecking=ask vultr-rrhh
+
+Si OpenSSH muestra «No ED25519 host key is known» en el panel, este paso
+permite registrar la clave del servidor. Escribe «yes» si la huella SHA256
+de PowerShell coincide con la que obtuviste en el servidor. Si difiere,
+cancela la conexión y verifica con el administrador de Vultr.
+
+Si tu clave privada requiere una frase de paso, cárgala en el agente de
+OpenSSH de Windows. Con ssh-agent iniciado, ejecuta en PowerShell:
+
+    ssh-add 'C:\ruta\a\tu_clave_privada'
+    ssh -F .\ssh_config -o BatchMode=yes vultr-rrhh exit
+
+En el panel, abre «Configurar acceso MySQL de Vultr» en la tarjeta de
+descarga. Introduce tu usuario y contraseña MySQL y pulsa «Verificar y
+guardar». La contraseña viaja por SSH al servidor. El panel limpia el
+campo y guarda el perfil de MySQL en Vultr tras comprobar el acceso.
+
+También puedes configurar el perfil desde una sesión SSH en Vultr. El dump
+usa Oracle MySQL 8.x y la conexión local del servidor de Vultr.
+
+    mysql_config_editor set --login-path=respaldo-vultr --user=USUARIO_MYSQL_REMOTO --password
+    mysql --no-defaults --login-path=respaldo-vultr --execute='SELECT VERSION()'
+    exit
+
+2. CONFIGURAR MYSQL LOCAL
+
+Inicia tu instancia de MySQL local. En la tarjeta «Restaurar en mi PC», abre
+«Configurar acceso MySQL local», ingresa los datos de tu conexión local y
+pulsa «Verificar acceso». Si la cuenta funciona sin contraseña, deja ese
+campo vacío. La cuenta verificada se usa hasta que cierres el panel. Este
+formulario requiere Python 3.13 o superior. Los clientes reciben los datos
+en un archivo temporal privado de Windows, que el panel elimina al terminar.
+
+Para reutilizar un perfil de MySQL entre sesiones, puedes registrarlo en
+PowerShell de Windows con el cliente de Laragon:
+
+    & 'C:\laragon\bin\mysql\mysql-8.0.30-winx64\bin\mysql_config_editor.exe' set --login-path=rrhh-local --user=USUARIO_MYSQL_LOCAL --password
+
+Si usas otro cliente de MySQL, sustituye la ruta del ejecutable. La cuenta
+local necesita permisos para crear la base e
+importar sus objetos. Para reemplazarla, necesita también permisos para
+respaldar y borrar esa base. Usa cuentas y permisos adecuados a cada entorno.
+
+3. USAR EL PANEL
+
+Carpeta de copias. Pulsa «Cambiar carpeta», elige de la lista o pega la ruta
+completa de una carpeta existente y pulsa «Usar esta carpeta». El panel
+muestra la ruta elegida y los archivos SQL que contiene.
+La selección dura mientras el panel esté abierto. Al reiniciarlo se abre
+la carpeta de configuracion.json, que inicialmente es ../pre-production.
+
+Descargar. Escribe la base de Vultr y pulsa «Descargar respaldo». El archivo
+.sql con fecha se guarda en la carpeta seleccionada.
+La descarga incluye tablas, datos, vistas y disparadores. Los procedimientos
+almacenados y los eventos requieren opciones y permisos adicionales.
+
+Restaurar. Elige un SQL de la lista y pon un nombre de base local, por ejemplo
+rrhh_prueba. La lista muestra los .sql con contenido de la carpeta de copias. Usa archivos
+de confianza generados con mysqldump para una sola base, sin --databases.
+La restauración se conecta por TCP a 127.0.0.1 y usa el puerto local indicado.
+
+Reemplazar. Detén la aplicación que usa la base. Marca la opción y escribe
+exactamente el nombre de la base local. El panel guarda un archivo
+local_antes_de_reemplazar_...sql antes del borrado. Si falla la importación,
+conserva ese archivo para recuperar la base anterior.
+
+Edita configuracion.json para cambiar la carpeta, los nombres iniciales,
+los perfiles o los puertos. Reinicia el panel después de editar ese archivo.
+Mantén los respaldos de RR. HH. en una carpeta de acceso restringido. Los
+perfiles de MySQL y la clave SSH se administran con sus herramientas locales.

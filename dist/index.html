@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="panel-token" content="__PANEL_TOKEN__">
+  <title>Respaldos MySQL</title>
+  <link rel="stylesheet" href="/panel.css">
+  <script src="/panel.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <span class="brand"><span class="brand-icon" aria-hidden="true">↕</span> Herramientas RR. HH.</span>
+      <span class="local"><span></span> Panel local</span>
+    </div>
+  </header>
+
+  <main class="shell">
+    <section class="intro" aria-labelledby="titulo">
+      <p class="eyebrow">Vultr / MySQL</p>
+      <h1 id="titulo">Respaldos de bases de datos</h1>
+      <p class="subtitle">Descarga una copia desde Vultr o restaura un archivo SQL en tu MySQL local.</p>
+      <div class="destination">
+        <div class="destination-info">
+          <span class="destination-label">Carpeta de copias</span>
+          <code id="folder" role="status">Cargando…</code>
+        </div>
+        <button id="choose-folder" class="folder-button" type="button" aria-expanded="false" aria-controls="folder-picker" disabled>Cambiar carpeta</button>
+        <div id="folder-picker" class="folder-picker" hidden>
+          <form id="folder-form">
+            <label for="folder-options">Carpetas cercanas</label>
+            <select id="folder-options"></select>
+            <label for="folder-path">Ruta de la carpeta</label>
+            <input id="folder-path" type="text" placeholder="D:\Respaldos" required spellcheck="false" autocomplete="off">
+            <p class="hint">Elige una carpeta de la lista o pega la ruta completa de otra carpeta existente.</p>
+            <p id="folder-error" class="folder-error" role="alert" hidden></p>
+            <div class="folder-actions">
+              <button id="apply-folder" type="submit">Usar esta carpeta</button>
+              <button id="cancel-folder" class="folder-button" type="button">Cancelar</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <p id="notice" class="notice" role="status" hidden></p>
+
+    <div class="actions">
+      <section class="card" aria-labelledby="titulo-descarga">
+        <div class="card-heading">
+          <span class="step" aria-hidden="true">↓</span>
+          <div><h2 id="titulo-descarga">Descargar respaldo</h2><p id="ssh-info">Origen en Vultr</p></div>
+        </div>
+        <form id="download">
+          <label for="source">Base de datos en Vultr</label>
+          <input id="source" required pattern="[A-Za-z0-9_][A-Za-z0-9_\-]{0,63}" maxlength="64" spellcheck="false" autocomplete="off">
+          <p class="hint">Se guardará un archivo .sql con fecha y hora en la carpeta de copias.</p>
+          <div class="form-actions"><button id="download-button" type="submit" disabled>Descargar respaldo</button></div>
+        </form>
+        <details class="mysql-setup">
+          <summary>Configurar acceso MySQL de Vultr</summary>
+          <form id="remote-mysql-form" autocomplete="off">
+            <p class="hint">El panel comprueba el acceso y guarda el perfil <strong id="remote-mysql-profile">de respaldo</strong> en Vultr para las próximas descargas.</p>
+            <label for="remote-mysql-user">Usuario MySQL</label>
+            <input id="remote-mysql-user" required maxlength="128" spellcheck="false" autocomplete="off">
+            <label for="remote-mysql-password">Contraseña MySQL</label>
+            <input id="remote-mysql-password" type="password" required autocomplete="new-password">
+            <div><button id="remote-mysql-save" type="submit" disabled>Verificar y guardar</button></div>
+            <p id="remote-mysql-result" class="mysql-result" role="status" hidden></p>
+          </form>
+        </details>
+      </section>
+
+      <section class="card" aria-labelledby="titulo-restauracion">
+        <div class="card-heading">
+          <span class="step" aria-hidden="true">↑</span>
+          <div><h2 id="titulo-restauracion">Restaurar en mi PC</h2><p id="mysql-info">Destino en MySQL local</p></div>
+        </div>
+        <form id="restore">
+          <div class="label-row">
+            <label for="backup">Archivo SQL</label>
+            <button class="text-button" id="refresh" type="button">Actualizar lista</button>
+          </div>
+          <select id="backup" required><option value="">Cargando…</option></select>
+          <label for="target">Nombre de la base local</label>
+          <input id="target" required pattern="[A-Za-z0-9_][A-Za-z0-9_\-]{0,63}" maxlength="64" spellcheck="false" autocomplete="off">
+          <label class="checkbox"><input id="replace" type="checkbox"> Reemplazar una base existente</label>
+          <div class="replace-panel" id="replace-panel" hidden>
+            <p>Detén la aplicación que usa esta base. El panel guardará una copia local antes de borrarla.</p>
+            <label for="confirmation">Escribe el nombre exacto de la base local</label>
+            <input id="confirmation" spellcheck="false" autocomplete="off" maxlength="64" disabled>
+          </div>
+          <div class="form-actions"><button id="restore-button" type="submit" disabled>Restaurar copia</button></div>
+        </form>
+        <details class="mysql-setup">
+          <summary>Configurar acceso MySQL local</summary>
+          <form id="local-mysql-form" autocomplete="off">
+            <p class="hint">Usa los datos de tu conexión MySQL local. El acceso verificado se usa hasta que cierres el panel.</p>
+            <label for="local-mysql-user">Usuario MySQL local</label>
+            <input id="local-mysql-user" required maxlength="128" spellcheck="false" autocomplete="off">
+            <label for="local-mysql-password">Contraseña MySQL local</label>
+            <input id="local-mysql-password" type="password" autocomplete="new-password">
+            <p class="hint">Si tu cuenta local funciona sin contraseña, deja el campo vacío.</p>
+            <div><button id="local-mysql-save" type="submit" disabled>Verificar acceso</button></div>
+            <p id="local-mysql-result" class="mysql-result" role="status" hidden></p>
+          </form>
+        </details>
+      </section>
+    </div>
+
+    <section class="activity" aria-labelledby="titulo-actividad">
+      <div class="activity-header">
+        <div><h2 id="titulo-actividad">Actividad</h2><p id="task-detail">El resultado de cada operación aparecerá aquí.</p></div>
+        <span id="task-status" class="status" role="status">En espera</span>
+      </div>
+      <pre id="log" tabindex="0" aria-label="Salida de la operación">Todavía no se ha ejecutado ninguna operación.</pre>
+    </section>
+    <footer>Configuración en <code>configuracion.json</code> y <code>ssh_config</code> · Instrucciones en <code>LEEME.txt</code></footer>
+  </main>
+</body>
+</html>

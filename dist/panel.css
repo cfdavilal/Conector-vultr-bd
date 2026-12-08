@@ -1,0 +1,87 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: #172f38;
+  background: #f3f7f6;
+  font-synthesis: none;
+  --muted: #516971;
+  --line: #d8e5e3;
+  --accent: #076c62;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+.shell { max-width: 1120px; margin-inline: auto; padding-inline: 32px; }
+.topbar { background: #fff; border-bottom: 1px solid var(--line); }
+.topbar-inner, .brand, .local, .label-row, .activity-header { display: flex; align-items: center; }
+.topbar-inner, .label-row, .activity-header { justify-content: space-between; gap: 16px; }
+.topbar-inner { min-height: 68px; }
+.brand { gap: 10px; font-weight: 700; }
+.brand-icon, .step { display: grid; place-items: center; flex-shrink: 0; border-radius: 10px; }
+.brand-icon { width: 32px; height: 32px; background: #103d40; color: white; font-size: 20px; }
+.local { gap: 8px; padding: 6px 11px; background: #e7f3ee; border-radius: 99px; color: #185a46; font-size: .83rem; font-weight: 650; }
+.local span { width: 7px; height: 7px; border-radius: 50%; background: #238366; }
+
+.intro { padding-block: 41px 24px; }
+.eyebrow { margin: 0 0 8px; color: var(--accent); font-size: .76rem; letter-spacing: .13em; font-weight: 750; text-transform: uppercase; }
+h1 { margin: 0; font-size: clamp(1.95rem, 4vw, 3rem); letter-spacing: -.045em; line-height: 1.12; }
+.subtitle { margin: 12px 0 0; color: var(--muted); line-height: 1.5; }
+.destination { margin-top: 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: #eaf2f0; }
+.destination-info { flex: 1 1 250px; min-width: 0; display: grid; gap: 4px; }
+.destination-label { color: #31545b; font-size: .84rem; font-weight: 700; }
+.folder-picker { flex-basis: 100%; min-width: 0; margin-top: 4px; padding-top: 12px; border-top: 1px solid #cddeda; }
+.folder-picker form { margin-top: 0; }
+.folder-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.folder-error { margin: 0; color: #792a27; font-size: .88rem; }
+code { font: .87em ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+.notice { margin: 0 0 18px; padding: 12px 14px; color: #62460b; background: #fff8e8; border: 1px solid #e7d6ab; border-radius: 10px; font-size: .88rem; line-height: 1.5; }
+.notice.error { color: #792a27; background: #fff2f1; border-color: #ebc8c4; }
+
+.actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.card { display: flex; flex-direction: column; min-width: 0; padding: 22px; border: 1px solid var(--line); border-radius: 15px; background: #fff; }
+.card-heading { display: flex; align-items: center; gap: 12px; padding-bottom: 17px; border-bottom: 1px solid #e8efee; }
+.step { width: 42px; height: 42px; background: #e4f3ee; color: var(--accent); font-size: 1.45rem; font-weight: 700; }
+h2 { margin: 0; font-size: 1.18rem; letter-spacing: -.02em; }
+.card-heading p, .activity-header p { margin: 4px 0 0; color: var(--muted); font-size: .87rem; overflow-wrap: anywhere; }
+form { display: flex; flex: 1; flex-direction: column; gap: 9px; margin-top: 17px; }
+label { font-size: .88rem; font-weight: 670; }
+input:not([type=checkbox]), select { width: 100%; min-height: 43px; padding: 8px 11px; color: inherit; background: #fbfdfd; border: 1px solid #b9cecb; border-radius: 8px; font: inherit; }
+select { text-overflow: ellipsis; }
+#backup { margin-bottom: 5px; }
+.hint, .replace-panel p { margin: 2px 0 4px; color: var(--muted); font-size: .84rem; line-height: 1.5; }
+.checkbox { display: flex; align-items: center; gap: 8px; margin: 4px 0 1px; min-height: 27px; }
+.checkbox input { accent-color: var(--accent); width: 17px; height: 17px; margin: 0; }
+.replace-panel { background: #fff8e8; border: 1px solid #e7d6ab; padding: 11px; border-radius: 8px; }
+.replace-panel p { color: #62460b; margin: 0 0 8px; }
+.replace-panel input { margin-top: 5px; }
+.form-actions { margin-top: auto; padding-top: 7px; }
+.mysql-setup { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.mysql-setup summary { color: var(--accent); cursor: pointer; font-size: .88rem; font-weight: 700; }
+.mysql-setup form { margin-top: 12px; }
+.mysql-result { margin: 0; color: #165840; font-size: .86rem; line-height: 1.4; }
+.mysql-result.error { color: #792a27; }
+button { min-height: 40px; padding: 8px 15px; border: 1px solid transparent; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-size: .88rem; font-weight: 700; cursor: pointer; }
+button:hover:enabled { background: #05584f; }
+button:disabled { background: #e8eeed; color: #526b70; cursor: default; }
+.folder-button { background: #fff; color: var(--accent); border-color: #b9cecb; }
+.folder-button:hover:enabled { background: #dceee9; }
+.text-button, .text-button:hover:enabled, .text-button:disabled { min-height: auto; padding: 2px 0; border: 0; background: transparent; color: var(--accent); font-size: .81rem; white-space: nowrap; }
+.text-button:hover:enabled { text-decoration: underline; }
+:focus-visible { outline: 3px solid #168d7d; outline-offset: 2px; }
+
+.activity { margin-top: 18px; padding: 18px 20px; border: 1px solid var(--line); border-radius: 15px; background: #fff; }
+.status { flex-shrink: 0; border-radius: 99px; padding: 6px 10px; background: #edf2f2; color: #37545b; font-size: .79rem; font-weight: 700; }
+.status.en_curso { color: #1a4e73; background: #e7f3fc; }
+.status.correcto { color: #165840; background: #e3f4ea; }
+.status.error { color: #822d26; background: #ffedeb; }
+pre { min-height: 64px; max-height: 240px; margin: 13px 0 0; padding: 13px; overflow: auto; color: #e1eeec; background: #162d34; border-radius: 9px; font: .81rem/1.55 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+footer { padding: 18px 0 24px; color: var(--muted); font-size: .82rem; line-height: 1.5; }
+
+@media (max-width: 700px) {
+  .shell { padding-inline: 18px; }
+  .intro { padding-top: 28px; }
+  .actions { grid-template-columns: 1fr; }
+  .card { padding: 16px; }
+  .activity { padding: 16px; }
+}

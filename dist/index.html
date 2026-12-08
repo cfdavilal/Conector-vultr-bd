@@ -86,10 +86,27 @@
         <form id="restore" class="stack card-content">
           <div class="field">
             <div class="spread">
-              <label for="backup">Archivo SQL</label>
+              <label id="backup-label" for="backup-trigger">Archivo SQL</label>
               <button id="refresh" type="button" class="link-button" disabled>Actualizar archivos</button>
             </div>
-            <select id="backup" required disabled><option value="">Selecciona un archivo SQL</option></select>
+            <div class="database-picker" id="backup-picker">
+              <button class="database-trigger" id="backup-trigger" type="button" aria-haspopup="listbox" aria-expanded="false"
+                      aria-labelledby="backup-label backup-value" aria-describedby="backup-details" aria-controls="backup-options" disabled>
+                <span class="picker-selection">
+                  <span id="backup-value" class="database-value">Selecciona un archivo SQL</span>
+                  <small id="backup-details" class="picker-details" hidden></small>
+                </span>
+                <span class="database-chevron" aria-hidden="true"></span>
+              </button>
+              <div class="database-menu" id="backup-menu" hidden>
+                <div class="database-search">
+                  <input id="backup-search" type="search" role="combobox" aria-label="Buscar archivo SQL" aria-autocomplete="list"
+                         aria-expanded="false" aria-controls="backup-options" placeholder="Buscar archivo por nombre" autocomplete="off" spellcheck="false">
+                </div>
+                <ul class="database-options" id="backup-options" role="listbox" aria-labelledby="backup-label"></ul>
+                <p class="database-result" id="backup-result" role="status"></p>
+              </div>
+            </div>
           </div>
 
           <fieldset class="field">

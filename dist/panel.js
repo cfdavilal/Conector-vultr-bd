@@ -2,7 +2,6 @@
 
 const byId = (id) => document.getElementById(id);
 const token = document.querySelector('meta[name="panel-token"]').content;
-const backup = byId('backup');
 const targetName = byId('target-name');
 const existing = byId('existing-mode');
 const confirmation = byId('confirmation');
@@ -33,18 +32,19 @@ let browseGeneration = 0;
 let timer;
 let requestNumber = 0;
 
-class DatabasePicker {
-  constructor(prefix, disconnected, onSelect) {
+class SearchPicker {
+  constructor(prefix, labels, onSelect) {
     this.root = byId(prefix + '-picker');
     this.trigger = byId(prefix + '-trigger');
     this.label = byId(prefix + '-value');
+    this.details = byId(prefix + '-details');
     this.menu = byId(prefix + '-menu');
     this.search = byId(prefix + '-search');
     this.list = byId(prefix + '-options');
     this.result = byId(prefix + '-result');
-    this.disconnected = disconnected;
+    this.labels = labels;
     this.onSelect = onSelect;
-    this.names = null;
+    this.options = null;
     this.matches = [];
     this.value = '';
     this.activeIndex = -1;
@@ -81,22 +81,28 @@ class DatabasePicker {
     window.visualViewport?.addEventListener('scroll', reposition);
   }
 
-  setNames(names) {
-    this.names = names;
-    if (!names?.includes(this.value)) this.value = '';
-    this.updateLabel();
-    if (!names?.length) this.close();
+  setOptions(options, preserveSelection = true) {
+    this.options = options;
+    const selected = preserveSelection ? options?.find((option) => option.value === this.value) : undefined;
+    this.updateSelection(selected);
+    if (!options?.length) this.close();
     else if (!this.menu.hidden) this.renderOptions(true);
   }
 
   setDisabled(disabled) {
-    this.trigger.disabled = disabled || !this.names?.length;
+    this.trigger.disabled = disabled || !this.options?.length;
     if (this.trigger.disabled) this.close();
   }
 
-  updateLabel() {
-    this.label.textContent = this.value ||
-      (this.names ? (this.names.length ? 'Selecciona una base' : 'Sin bases disponibles') : this.disconnected);
+  updateSelection(selected) {
+    const { initial, placeholder, empty } = this.labels;
+    this.value = selected?.value ?? '';
+    this.label.textContent = this.value || (this.options ? (this.options.length ? placeholder : empty) : initial);
+    this.label.title = this.value;
+    if (this.details) {
+      this.details.textContent = selected?.details ?? '';
+      this.details.hidden = !selected?.details;
+    }
     this.trigger.classList.toggle('has-value', Boolean(this.value));
   }
 
@@ -138,32 +144,38 @@ class DatabasePicker {
 
   renderOptions(preferSelection = false, fromEnd = false) {
     const query = this.search.value.trim().toLowerCase();
-    this.matches = this.names.filter((name) => name.toLowerCase().includes(query));
-    const options = document.createDocumentFragment();
-    for (const [index, name] of this.matches.entries()) {
-      const option = document.createElement('li');
-      option.id = this.list.id + '-' + index;
-      option.dataset.index = index;
-      option.setAttribute('role', 'option');
-      option.setAttribute('aria-selected', String(name === this.value));
-      option.textContent = name;
-      options.append(option);
+    this.matches = this.options.filter((option) => option.value.toLowerCase().includes(query));
+    const rows = document.createDocumentFragment();
+    for (const [index, option] of this.matches.entries()) {
+      const row = document.createElement('li');
+      row.id = this.list.id + '-' + index;
+      row.dataset.index = index;
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(option.value === this.value));
+      row.textContent = option.value;
+      if (option.details) {
+        const details = document.createElement('small');
+        details.className = 'picker-details';
+        details.textContent = option.details;
+        row.append(details);
+      }
+      rows.append(row);
     }
     if (!this.matches.length) {
       const empty = document.createElement('li');
       empty.className = 'database-empty';
       empty.setAttribute('role', 'presentation');
-      empty.textContent = 'No se encontraron bases';
-      options.append(empty);
+      empty.textContent = this.labels.noMatches;
+      rows.append(empty);
     }
     this.result.textContent = query
-      ? this.matches.length + ' de ' + this.names.length + ' bases'
-      : this.names.length + (this.names.length === 1 ? ' base disponible' : ' bases disponibles');
-    this.list.replaceChildren(options);
+      ? this.matches.length + ' de ' + this.options.length + ' ' + this.labels.plural
+      : this.options.length + (this.options.length === 1 ? ' ' + this.labels.singular + ' disponible' : ' ' + this.labels.plural + ' disponibles');
+    this.list.replaceChildren(rows);
     this.list.scrollTop = 0;
     this.activeIndex = -1;
     this.position();
-    const selected = preferSelection ? this.matches.indexOf(this.value) : -1;
+    const selected = preferSelection ? this.matches.findIndex((option) => option.value === this.value) : -1;
     this.activate(selected >= 0 ? selected : (fromEnd ? this.matches.length - 1 : 0));
   }
 
@@ -203,20 +215,34 @@ class DatabasePicker {
   }
 
   select(index) {
-    const name = this.matches[index];
-    if (!name) return;
-    this.value = name;
-    this.updateLabel();
+    const option = this.matches[index];
+    if (!option) return;
+    this.updateSelection(option);
     this.close(true);
     this.onSelect();
   }
 }
 
-const source = new DatabasePicker('source', 'Conecta con Vultr', updateControls);
-const target = new DatabasePicker('target', 'Conecta con MySQL local', () => {
+const databaseLabels = {
+  placeholder: 'Selecciona una base',
+  empty: 'Sin bases disponibles',
+  noMatches: 'No se encontraron bases',
+  singular: 'base',
+  plural: 'bases',
+};
+const source = new SearchPicker('source', { ...databaseLabels, initial: 'Conecta con Vultr' }, updateControls);
+const target = new SearchPicker('target', { ...databaseLabels, initial: 'Conecta con MySQL local' }, () => {
   updateConfirmation();
   updateControls();
 });
+const backup = new SearchPicker('backup', {
+  initial: 'Selecciona un archivo SQL',
+  placeholder: 'Selecciona un archivo SQL',
+  empty: 'No hay archivos SQL en esta carpeta',
+  noMatches: 'No se encontraron archivos SQL',
+  singular: 'archivo SQL',
+  plural: 'archivos SQL',
+}, updateControls);
 
 async function request(path, options) {
   const response = await fetch(path, options);
@@ -284,7 +310,7 @@ function updateControls() {
   byId('refresh').disabled = disabled;
   source.setDisabled(disabled);
   target.setDisabled(disabled || !replace);
-  backup.disabled = disabled || backup.options.length <= 1;
+  backup.setDisabled(disabled);
   byId('new-mode').disabled = disabled;
   existing.disabled = disabled;
   targetName.disabled = disabled || replace;
@@ -391,14 +417,15 @@ function render(data) {
   const config = data.configuracion;
   state = data;
   if (!previous) targetName.value = config.local;
-  if (config.carpeta !== previous?.configuracion.carpeta) {
+  const folderChanged = config.carpeta !== previous?.configuracion.carpeta;
+  if (folderChanged) {
     byId('folder').textContent = config.carpeta;
-    backup.value = '';
   }
-  if (!sameList(data.archivos, previous?.archivos) || config.carpeta !== previous?.configuracion.carpeta) {
-    setOptions(backup, data.archivos.map((file) => [
-      file.nombre, file.nombre + ' · ' + size(file.bytes) + ' · ' + dateFormat.format(new Date(file.fecha * 1000)),
-    ]), data.archivos.length ? 'Selecciona un archivo SQL' : 'No hay archivos SQL en esta carpeta');
+  if (!sameList(data.archivos, previous?.archivos) || folderChanged) {
+    backup.setOptions(data.archivos.map((file) => ({
+      value: file.nombre,
+      details: size(file.bytes) + ' · ' + dateFormat.format(new Date(file.fecha * 1000)),
+    })), !folderChanged);
     const count = byId('file-count');
     count.textContent = data.archivos.length === 1 ? '1 archivo SQL' : data.archivos.length + ' archivos SQL';
     count.hidden = false;
@@ -410,7 +437,8 @@ function render(data) {
     status.classList.toggle('connected', ready);
     byId(prefix + '-connect').textContent = ready ? 'Configurar conexión' : 'Conectar';
     if (!sameList(data.bases[connection], previous?.bases[connection])) {
-      (connection === 'remota' ? source : target).setNames(data.bases[connection]);
+      const picker = connection === 'remota' ? source : target;
+      picker.setOptions(data.bases[connection]?.map((name) => ({ value: name })) ?? null);
       renderDatabaseHint(connection);
       if (connection === 'local') updateConfirmation();
     }
@@ -618,6 +646,7 @@ byId('download').addEventListener('submit', (event) => {
 });
 byId('restore').addEventListener('submit', (event) => {
   event.preventDefault();
+  if (byId('restore-button').disabled) return;
   start({
     accion: 'restaurar',
     base: existing.checked ? target.value : targetName.value.trim(),
@@ -629,7 +658,7 @@ byId('restore').addEventListener('submit', (event) => {
 });
 byId('new-mode').addEventListener('change', () => { byId('backup-before').checked = false; restoreMode(); });
 existing.addEventListener('change', restoreMode);
-for (const control of [targetName, confirmation, backup]) control.addEventListener('input', updateControls);
+for (const control of [targetName, confirmation]) control.addEventListener('input', updateControls);
 
 byId('setup-button').addEventListener('click', () => openSetup('remota', true));
 byId('remote-connect').addEventListener('click', () => openSetup('remota'));

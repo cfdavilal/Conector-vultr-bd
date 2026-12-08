@@ -96,6 +96,9 @@ select { text-overflow: ellipsis; }
 .database-trigger[aria-expanded="true"] { border-color: #25866d; box-shadow: 0 0 0 2px #cae9dd; }
 .database-trigger:disabled { background: #f0f4f5; color: #526772; cursor: default; }
 .database-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-selection { display: grid; gap: 1px; min-width: 0; }
+.picker-details { display: block; color: var(--muted); font-size: .77rem; font-weight: 400; line-height: 1.4; }
+.database-options .picker-details { margin-top: 3px; }
 .database-chevron { flex: none; width: 8px; height: 8px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
 [aria-expanded="true"] > .database-chevron { transform: translateY(2px) rotate(225deg); }
 .database-menu {
@@ -118,7 +121,7 @@ select { text-overflow: ellipsis; }
 .database-options [role="option"] { position: relative; cursor: pointer; padding-inline-end: 30px; }
 .database-options [role="option"]:hover, .database-options .is-active { background: #edf7f2; color: #0b5e46; }
 .database-options [aria-selected="true"] { font-weight: 700; color: #0b5e46; }
-.database-options [aria-selected="true"]::after { content: "✓"; position: absolute; inset-inline-end: 12px; }
+.database-options [aria-selected="true"]::after { content: "✓"; position: absolute; inset-block-start: 8px; inset-inline-end: 12px; }
 .database-empty, .database-result { color: var(--muted); }
 .database-result { border-top: 1px solid #e9efef; padding: 6px 11px; font-size: .77rem; }
 .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }

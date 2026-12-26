@@ -4,3 +4,7 @@
 *.sql
 *.sql.gz
 __pycache__/
+.env
+.env.*
+!.env.example
+*.part

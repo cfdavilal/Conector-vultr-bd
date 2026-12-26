@@ -1,145 +1,75 @@
-# Conector Vultr y MySQL
+# Conector MySQL por VPN
 
-Panel para Windows que descarga respaldos de una base MySQL alojada en Vultr y los restaura en una instancia MySQL en tu PC. Sirve para preparar una base local de pruebas a partir de una copia de producción o de otro entorno.
+Panel para Windows que descarga una base de pruebas en formato SQL y restaura copias en MySQL local. El panel escucha únicamente en `127.0.0.1`. La descarga utiliza la VPN que activas en Windows y exige TLS en MySQL. Puedes restaurar sin VPN. El programa solo realiza cambios de bases en la instancia local.
 
-El panel se abre en el navegador y escucha en `127.0.0.1`. Usa SSH para ejecutar `mysqldump` en Vultr y guarda el resultado como un archivo `.sql` con fecha y hora. La restauración se conecta por TCP al MySQL local.
+## Inicio rápido
 
-## Requisitos
+1. Inicia WireGuard para descargar e inicia MySQL local si vas a restaurar.
+2. Abre **Abrir panel.cmd**. Mantén abierta la terminal hasta que termine la operación. También puedes ejecutar `python.exe panel.py --abrir`.
+3. Comprueba **Servidor (host)** y el usuario en el primer paso. Pulsa **Conectar y continuar** para consultar las bases visibles. En el segundo paso conecta con la cuenta local. Puedes saltar cualquiera de los dos pasos y volver desde **Conexiones**.
+4. Para cambiar de cuenta durante la sesión, elige **Usar otra cuenta**. Para cambiar los valores que aparecen al iniciar, edita `.env` junto a `panel.py`, cierra la terminal y vuelve a abrir el panel.
 
-| Dónde | Qué necesitas |
+## Instalación en otro equipo
+
+Se necesitan Python 3.10 o superior, PowerShell 7.4 o superior y los clientes de Oracle MySQL 8.0.30 o compatible. Coloca `mysql.exe` y `mysqldump.exe` en el mismo directorio. El panel usa la biblioteca estándar de Python. La conexión MySQL funciona sin SSH.
+
+Si es una instalación nueva, crea los archivos privados desde las plantillas. Conserva los que ya existan.
+
+```powershell
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+if (!(Test-Path configuracion.json)) { Copy-Item configuracion.example.json configuracion.json }
+```
+
+Las IP de las plantillas son ejemplos. Usa las que te asignó el administrador. En `configuracion.json` ajusta los siguientes valores.
+
+| Campo | Uso |
 | --- | --- |
-| Windows | Python 3.8 o superior como `python.exe`. El formulario de acceso MySQL local requiere Python 3.13 o superior. El panel usa la biblioteca estándar de Python. |
-| Windows | PowerShell 7.4 o superior (`pwsh.exe`) y el cliente OpenSSH (`ssh.exe`) para conectarte a Vultr. |
-| MySQL local | Una instancia en ejecución y el cliente Oracle MySQL 8.x (`mysql.exe`). Si eliges guardar un respaldo previo al reemplazo, `mysqldump.exe` debe estar junto a `mysql.exe`. |
-| Vultr | Acceso SSH al servidor y las herramientas `mysql`, `mysqldump` y `mysql_config_editor` disponibles en la sesión remota. |
+| `ipVpnLocal` | IPv4 de este equipo dentro del túnel WireGuard. |
+| `puertoMySqlRemoto` | Puerto de MySQL en el servidor de pruebas. |
+| `puertoMySqlLocal` | Puerto de MySQL en 127.0.0.1. |
+| `carpetaCopias` | Directorio inicial de archivos SQL. |
+| `carpetaConexion` | Carpeta de la ficha del administrador, si la usas. |
+| `mysqlExe`, `powerShellExe` | Rutas de los programas o nombres disponibles en PATH. |
+| `puertoPanel` | Puerto del panel en localhost. |
+| `baseOrigenInicial`, `baseLocalInicial` | Base a seleccionar si figura en la lista y nombre sugerido al crear una base local. |
+| `perfilMySqlLocal` | Perfil local opcional de mysql_config_editor. |
+| `compresionRemota` | Usa `zstd,zlib,uncompressed` para negociar o indica `zlib`, `zstd` o `uncompressed` para probar un algoritmo concreto. |
 
-La cuenta MySQL de Vultr debe poder exportar la base de origen, incluidas sus vistas y disparadores. La cuenta local debe poder crear la base e importar sus objetos. Para reemplazar una base existente necesita permiso para borrarla y, si activas la copia previa, también para respaldarla.
+Las carpetas relativas se resuelven desde la ubicación de `panel.py`. Si mueves el clon, comprueba estas rutas. En JSON usa barras normales o duplica cada barra inversa de Windows.
 
-## Instalación
+## Cuentas predeterminadas
 
-### 1. Clona el repositorio
+Guarda `.env` en UTF-8. No compartas ese archivo, la ficha ni la configuración de WireGuard. El archivo .env almacena en texto claro los valores que escribas. Limita su acceso a tu cuenta de Windows. Git excluye .env, configuracion.json y los respaldos.
 
-En PowerShell, ejecuta estos comandos para descargar el proyecto y crear una carpeta de respaldos fuera del repositorio.
-
-```powershell
-git clone https://github.com/cfdavilal/Conector-vultr-bd.git
-Set-Location Conector-vultr-bd
-New-Item -ItemType Directory -Path ..\respaldos-mysql -Force
+```dotenv
+MYSQL_REMOTO_HOST=192.0.2.1
+MYSQL_REMOTO_USAR_FICHA=1
+MYSQL_REMOTO_USUARIO=
+MYSQL_REMOTO_PASSWORD=
+MYSQL_LOCAL_USUARIO=
+MYSQL_LOCAL_PASSWORD=
 ```
 
-### 2. Crea `configuracion.json`
+- **Servidor de pruebas.** Introduce la IPv4 del servidor en `MYSQL_REMOTO_HOST`. El campo del asistente permite cambiarla durante la sesión. Para otra IP se piden credenciales manuales. La descarga usa el host cuya conexión se verificó. La ruta de red debe usar la IP local configurada para la VPN.
+- **Ficha del administrador.** Si los dos campos de cuenta remota están vacíos y `MYSQL_REMOTO_USAR_FICHA=1`, se busca un único archivo de texto terminado en `_<ipVpnLocal>.txt` en la carpeta de conexión. El panel verifica que los campos «Servidor (host)» y «Puerto» coincidan antes de usar «Usuario» y «Contraseña». El fichero .conf de WireGuard se administra por separado.
+- **Cuenta remota directa.** Puedes completar usuario y contraseña en .env. Ambos tienen prioridad sobre la ficha. Con el valor 0 se desactiva la lectura de la ficha.
+- **Cuenta local.** Indica tu usuario local y su contraseña. Deja el valor de `MYSQL_LOCAL_PASSWORD=` vacío si tu usuario no exige contraseña. Con ambos campos vacíos puedes introducirlos manualmente o elegir el perfil local de MySQL.
+- **Formato.** Una variable por línea. Usa comillas simples o dobles para conservar espacios en los extremos. Los caracteres #, =, $ y las barras inversas dentro del valor son literales. Escribe los comentarios en líneas independientes.
 
-Guarda este ejemplo como `configuracion.json` junto a `panel.py`. Cambia los nombres de las bases y el puerto de MySQL según tu entorno.
+El asistente muestra el usuario y un indicador de contraseña configurada. La contraseña predeterminada queda en el proceso local. Los clientes reciben un archivo temporal privado que se elimina al terminar. El panel no inicia conexiones al abrirse ni reintenta una contraseña fallida. Comprueba la ficha antes de reintentar si se rechaza el acceso.
 
-```json
-{
-  "puertoPanel": 8765,
-  "carpetaCopias": "../respaldos-mysql",
-  "servidorSsh": "vultr-respaldos",
-  "perfilMySqlRemoto": "respaldo-vultr",
-  "perfilMySqlLocal": "respaldo-local",
-  "puertoMySqlLocal": 3306,
-  "mysqlExe": "mysql.exe",
-  "powerShellExe": "pwsh.exe",
-  "baseOrigenInicial": "mi_base_remota",
-  "baseLocalInicial": "mi_base_pruebas"
-}
-```
+## Descarga y restauración
 
-`carpetaCopias` admite una ruta absoluta o una ruta relativa a la carpeta del proyecto. Si un ejecutable no está en el `PATH`, escribe su ruta completa en el JSON. Usa barras dobles en las rutas de Windows, como `"C:\\ruta\\a\\mysql.exe"`. Reinicia el panel después de editar este archivo.
+**Descargar.** Elige una base en el buscador y pulsa **Descargar respaldo**. El panel excluye las bases del sistema. Se genera un archivo con fecha en la carpeta seleccionada. La extensión cambia de .part a .sql cuando mysqldump termina correctamente y se valida el marcador final. La descarga incluye tablas, datos, vistas y disparadores según los permisos de la cuenta. Las rutinas y los eventos quedan fuera de la descarga remota.
 
-### 3. Configura el acceso SSH a Vultr
+**Restaurar.** Elige una copia de confianza generada con mysqldump para una sola base sin `--databases`. La validación del marcador y de la cabecera no garantiza que el contenido sea seguro. Para probar, crea una base nueva. Comprueba después las vistas y los disparadores que dependen de un usuario DEFINER del servidor. Si ese usuario falta en local, una vista puede fallar al consultarla aunque termine la importación.
 
-Crea un archivo llamado `ssh_config` junto a `panel.py`. Sustituye el servidor, el usuario, el puerto y la ruta de tu llave privada. El valor de `Host` debe coincidir con `servidorSsh` en el JSON.
+**Reemplazar.** Detén primero las aplicaciones que escriben en la base. Selecciona la base existente y escribe su nombre exacto. La copia previa está marcada por defecto. Si la desmarcas, se elimina la base anterior sin crear un archivo de recuperación. El reemplazo no es atómico. Si falla tras el borrado, usa la copia local_antes_de_reemplazar_…sql. Esta copia solicita también rutinas y eventos.
 
-```sshconfig
-Host vultr-respaldos
-    HostName servidor.example.com
-    User usuario_ssh
-    Port 22
-    IdentityFile "C:/ruta/privada/mi_clave_ssh"
-    IdentitiesOnly yes
-```
+## Rendimiento
 
-En la consola de Vultr o desde una sesión de confianza en el servidor, consulta la huella de la clave Ed25519 del servidor.
+El cliente mysqldump se ejecuta en el PC con una transacción consistente para InnoDB, lectura por flujo, inserciones agrupadas y sin consultas de estadísticas de columnas. Evita cambios de estructura durante la copia. Las tablas no transaccionales pueden cambiar durante la lectura. MySQL negocia compresión por la red. El archivo final queda en SQL sin comprimir.
 
-```bash
-ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
-```
+El panel informa del volumen SQL generado cada 15 segundos durante la descarga. La restauración envía bloques de 1 MiB al cliente mysql y muestra el porcentaje enviado. Los archivos nuevos agrupan las confirmaciones por tabla. Para tablas muy grandes esto puede aumentar el tamaño de una transacción. Espera a que MySQL confirme el final.
 
-Desde PowerShell en tu PC, inicia una primera conexión. Acepta la huella solo si coincide con la que verificaste en Vultr.
-
-```powershell
-ssh -F .\ssh_config -o StrictHostKeyChecking=ask vultr-respaldos exit
-```
-
-El panel se conecta sin pedir datos en la terminal. Si tu llave tiene frase de paso, cárgala con `ssh-add` después de iniciar el servicio `ssh-agent`. Comprueba la conexión con este comando.
-
-```powershell
-ssh -F .\ssh_config -o BatchMode=yes -o StrictHostKeyChecking=yes vultr-respaldos exit
-```
-
-### 4. Abre el panel y configura MySQL
-
-Haz doble clic en `Abrir panel.cmd` o ejecuta el siguiente comando. Con la configuración del ejemplo, el navegador abrirá [http://127.0.0.1:8765/](http://127.0.0.1:8765/). Mantén abierta la terminal hasta que termine la operación.
-
-```powershell
-python.exe .\panel.py --abrir
-```
-
-Al abrir el panel, el asistente te pide primero la conexión a Vultr y luego la de MySQL local. Puedes usar **Saltar** en cualquiera de los pasos y volver desde **Conexiones**.
-
-- **MySQL de Vultr.** Ingresa el usuario y la contraseña de MySQL y pulsa **Conectar y continuar**. El panel verifica el acceso por SSH y guarda el perfil indicado en `perfilMySqlRemoto` en el servidor.
-- **MySQL local.** Inicia la instancia en tu PC y conecta con tu usuario y contraseña. Puedes dejar la contraseña vacía si la cuenta local funciona así. El acceso verificado dura hasta que cierres el panel.
-- **Usar perfil guardado.** Usa los perfiles configurados en `configuracion.json` para listar las bases y operar sin volver a ingresar las credenciales.
-
-Para conservar el perfil local entre sesiones o usar Python 3.8 a 3.12, registra el perfil con el cliente de MySQL desde PowerShell. Sustituye `usuario_local` por tu usuario. Si `mysql_config_editor.exe` está fuera del `PATH`, ejecútalo con su ruta completa. El nombre del perfil debe coincidir con `perfilMySqlLocal`.
-
-```powershell
-mysql_config_editor.exe set --login-path=respaldo-local --user=usuario_local --password
-```
-
-## Descargar y restaurar
-
-1. **Elige la carpeta.** En **Cambiar carpeta** puedes navegar por las unidades y subcarpetas o pegar una ruta completa. La selección dura hasta cerrar el panel. Para conservarla, actualiza `carpetaCopias`.
-2. **Descarga el respaldo.** Conecta con Vultr, busca la base por nombre, selecciónala y pulsa **Descargar respaldo**. La copia incluye tablas, datos, vistas y disparadores. Las rutinas almacenadas y los eventos quedan fuera de la descarga con las opciones actuales.
-3. **Restaura en una base nueva.** Conecta con MySQL local, selecciona el archivo `.sql` y elige **Base nueva**. Escribe un nombre que aún no exista y pulsa **Restaurar copia**. Usa un archivo de confianza generado para una sola base con `mysqldump`, sin `--databases` y con el marcador de fecha de `--dump-date`.
-4. **Reemplaza una base existente.** Elige **Base existente**, busca y selecciona el destino y confirma su nombre exacto. Detén la aplicación que usa esa base antes de restaurar. El reemplazo borra y vuelve a crear la base. La casilla **Guardar un respaldo antes de reemplazar** viene desmarcada. Al activarla, el script guarda `local_antes_de_reemplazar_<base>_<fecha>.sql` junto al archivo que vas a importar. Puedes usar esa copia para recuperar manualmente la base anterior.
-
-Las listas muestran las bases visibles para la cuenta conectada que el script admite. Se excluyen las bases internas de MySQL. Los nombres admitidos pueden contener letras ASCII, dígitos, guiones y guiones bajos, hasta 64 caracteres. El primer carácter debe ser una letra, un dígito o un guion bajo.
-
-En **Actividad** puedes ver la etapa actual, el tiempo transcurrido y, durante el envío del SQL a MySQL, el porcentaje de bytes enviados. El panel confirma el resultado cuando termina el cliente. Puedes consultar el historial de la sesión y abrir el detalle de la operación más reciente.
-
-## Uso desde PowerShell
-
-También puedes ejecutar el script directamente con PowerShell 7.4 o superior. Estos ejemplos usan los mismos perfiles y rutas de la instalación. Cambia el nombre del archivo SQL por el de tu respaldo.
-
-```powershell
-# Descarga desde Vultr
-.\Backup-MySql.ps1 -BaseOrigen mi_base_remota -Carpeta ..\respaldos-mysql -ConfigSsh .\ssh_config -ServidorSsh vultr-respaldos -PerfilRemoto respaldo-vultr
-
-# Restaura en una base nueva de tu PC
-.\Backup-MySql.ps1 -BaseLocal mi_base_pruebas -Archivo '..\respaldos-mysql\mi_respaldo.sql' -PerfilLocal respaldo-local -PuertoLocal 3306 -MysqlExe mysql.exe
-```
-
-## Solución de problemas
-
-| Síntoma | Qué revisar |
-| --- | --- |
-| El panel no abre | Comprueba que `python.exe` está disponible, que `configuracion.json` existe y que el JSON es válido. Si el puerto está ocupado, cambia `puertoPanel` y reinicia. |
-| SSH indica que desconoce la clave del servidor | Completa la verificación inicial de la huella SSH y repite la descarga. |
-| El panel no encuentra PowerShell o MySQL | Revisa `powerShellExe` y `mysqlExe`. Puedes indicar la ruta completa de cada ejecutable. |
-| MySQL local devuelve `1045` o `2003` | Verifica el usuario y la contraseña para `1045`. Para `2003`, confirma que MySQL esté iniciado y escuche en `127.0.0.1` en el puerto de `puertoMySqlLocal`. |
-| El SQL aparece como incompleto o no se muestra | Confirma que está en la carpeta elegida, que es un `.sql` con contenido y que termina con el marcador de fecha de `mysqldump`. |
-
-## Archivos del proyecto
-
-| Archivo | Función |
-| --- | --- |
-| [`Abrir panel.cmd`](Abrir%20panel.cmd) | Inicia el panel y abre el navegador. |
-| [`panel.py`](panel.py) | Sirve la interfaz y coordina las operaciones y la configuración de acceso. |
-| [`Backup-MySql.ps1`](Backup-MySql.ps1) | Descarga, valida y restaura respaldos. |
-| [`dist/`](dist/) | Contiene el HTML, CSS y JavaScript que usa el panel. |
-| [`LEEME.txt`](LEEME.txt) | Conserva las notas operativas de la instalación original. |
-
-Mantén las llaves privadas, los perfiles MySQL y las copias SQL fuera de Git. El [`.gitignore`](.gitignore) excluye la configuración local, `KEYS/` y los archivos de respaldo `.sql` y `.sql.gz`.
+Los MiB/s se refieren a datos SQL en disco. Para comparar herramientas, usa la misma base, VPN, hora de carga y opciones de exportación. Un proceso ejecutado en el servidor evita viajes de red para consultar los metadatos de cada tabla. Si la latencia domina el tiempo total, consulta con el administrador la posibilidad de generar una copia comprimida en el servidor y descargar el archivo por un canal autorizado.

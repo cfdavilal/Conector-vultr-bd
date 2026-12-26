@@ -11,7 +11,7 @@ const folderPath = byId('folder-path');
 const statusLabels = { en_curso: 'En curso', correcto: 'Completada', error: 'Falló' };
 const stageLabels = {
   preparar: 'Preparando la operación',
-  descargar: 'Descargando el respaldo desde Vultr',
+  descargar: 'Descargando el respaldo por VPN',
   validar: 'Validando el archivo SQL',
   respaldar: 'Guardando el respaldo de la base local',
   reemplazar: 'Recreando la base local',
@@ -230,7 +230,7 @@ const databaseLabels = {
   singular: 'base',
   plural: 'bases',
 };
-const source = new SearchPicker('source', { ...databaseLabels, initial: 'Conecta con Vultr' }, updateControls);
+const source = new SearchPicker('source', { ...databaseLabels, initial: 'Conecta con el servidor de pruebas' }, updateControls);
 const target = new SearchPicker('target', { ...databaseLabels, initial: 'Conecta con MySQL local' }, () => {
   updateConfirmation();
   updateControls();
@@ -316,15 +316,17 @@ function updateControls() {
   targetName.disabled = disabled || replace;
   confirmation.disabled = disabled || !replace || !target.value;
   byId('backup-before').disabled = disabled || !replace;
-  byId('download-button').disabled = disabled || !config?.powerShellListo || !remoteReady || !source.value;
+  byId('download-button').disabled = disabled || !config?.powerShellListo || !config?.dumpListo || !remoteReady || !source.value;
   byId('restore-button').disabled = disabled || !config?.powerShellListo || !localReady || !backup.value ||
     (replace ? !target.value || confirmation.value !== target.value : !targetName.value.trim());
 
   if (wizard) {
-    const available = wizard.connection === 'remota' ? config?.sshListo : config?.mysqlListo;
+    const available = config?.mysqlListo;
+    byId('setup-host').disabled = connecting || wizard.connection !== 'remota';
     byId('setup-submit').disabled = !available || connecting;
     byId('saved-profile').disabled = !available || connecting;
-    for (const id of ['setup-user', 'setup-password', 'setup-skip', 'close-setup']) byId(id).disabled = connecting;
+    for (const id of ['setup-user', 'setup-password']) byId(id).disabled = connecting || wizard.useDefault;
+    for (const id of ['setup-skip', 'close-setup']) byId(id).disabled = connecting;
     byId('setup-submit').textContent = connecting ? 'Conectando…' : (wizard.sequence ? 'Conectar y continuar' : 'Conectar');
   }
   const folderBusy = changingFolder || browsing;
@@ -376,6 +378,10 @@ function renderActivity(data, previous) {
     } else {
       byId('task-stage').textContent = stage;
       progress.removeAttribute('value');
+    }
+    const stats = task.salida.trim().split(/\r?\n/).filter((line) => line.includes('MiB/s')).pop();
+    if (stats && task.estado !== 'error' && (task.estado === 'correcto' || task.etapa === 'descargar' || task.etapa === 'respaldar')) {
+      byId('task-stage').textContent = stats;
     }
     const details = byId('operation-log');
     details.hidden = false;
@@ -439,20 +445,23 @@ function render(data) {
     if (!sameList(data.bases[connection], previous?.bases[connection])) {
       const picker = connection === 'remota' ? source : target;
       picker.setOptions(data.bases[connection]?.map((name) => ({ value: name })) ?? null);
+      if (connection === 'remota' && !picker.value && data.bases.remota?.includes(config.origen)) {
+        picker.updateSelection({ value: config.origen });
+      }
       renderDatabaseHint(connection);
       if (connection === 'local') updateConfirmation();
     }
   }
-  byId('remote-detail').textContent = config.sshListo ? 'SSH · ' + config.ssh : 'Configura el acceso SSH';
+  byId('remote-detail').textContent = config.servidor + ' · VPN y TLS';
   byId('local-detail').textContent = '127.0.0.1:' + config.puerto + (config.mysqlListo ? '' : ' · Falta mysql.exe');
-  const pending = [];
+  const pending = [...config.avisos];
   if (!config.powerShellListo) pending.push('Indica la ruta de PowerShell en configuracion.json.');
-  if (!config.sshListo) pending.push('Completa ssh_config para conectar con Vultr.');
+  if (!config.dumpListo) pending.push('Se necesita mysqldump.exe junto a mysql.exe para descargar.');
   if (!config.mysqlListo) pending.push('Indica la ruta de mysql.exe en configuracion.json.');
   message(byId('notice'), pending.join(' '));
   renderActivity(data, previous);
   updateControls();
-  if (!previous) openSetup('remota', true);
+  if (!previous && !data.bases.remota && !data.bases.local && !panelBusy()) openSetup('remota', true);
 }
 
 async function refresh() {
@@ -495,7 +504,7 @@ async function start(data) {
     await post('/api/tareas', { ...data, carpeta: state.configuracion.carpeta });
     if (data.reemplazar) {
       confirmation.value = '';
-      byId('backup-before').checked = false;
+      byId('backup-before').checked = true;
     }
     await refresh();
     byId('activity').scrollIntoView({ block: 'nearest' });
@@ -507,31 +516,54 @@ async function start(data) {
   }
 }
 
+function setAccount(useDefault) {
+  wizard.useDefault = useDefault;
+  const remote = wizard.connection === 'remota';
+  const user = byId('setup-user');
+  const password = byId('setup-password');
+  user.value = useDefault ? wizard.defaultUser : '';
+  password.value = '';
+  const emptyLocalPassword = !remote && state.configuracion.localSinContrasena;
+  password.placeholder = useDefault
+    ? (emptyLocalPassword ? 'Sin contraseña' : 'Contraseña configurada')
+    : (remote ? '' : 'Opcional');
+  password.required = remote && !useDefault;
+  const toggle = byId('saved-profile');
+  if (useDefault && remote) byId('setup-host').value = state.configuracion.hostPredeterminado;
+  byId('host-note').hidden = !remote || byId('setup-host').value.trim() === state.configuracion.hostPredeterminado;
+  toggle.hidden = remote && !wizard.defaultUser;
+  toggle.textContent = wizard.defaultUser
+    ? (useDefault ? 'Usar otra cuenta' : 'Usar cuenta predeterminada')
+    : 'Conectar con el perfil local de MySQL';
+  message(byId('setup-result'), '');
+  updateControls();
+}
+
+function focusAccount() {
+  byId(wizard.useDefault ? 'setup-submit' : 'setup-user').focus();
+}
+
 function openSetup(connection, sequence = false) {
-  wizard = { connection, sequence };
   const remote = connection === 'remota';
+  const config = state.configuracion;
+  const defaultUser = remote ? config.usuarioRemoto : config.usuarioLocal;
+  wizard = { connection, sequence, defaultUser };
   byId('setup-step').textContent = sequence ? (remote ? 'Paso 1 de 2' : 'Paso 2 de 2') : 'Conexión MySQL';
-  byId('setup-title').textContent = remote ? 'Conecta con Vultr' : 'Conecta con MySQL local';
-  const hint = byId('setup-hint');
-  if (remote) {
-    hint.textContent = state.configuracion.sshListo
-      ? 'Verifica la cuenta de MySQL para ver las bases disponibles. Se guardará el perfil en Vultr.'
-      : 'Completa ssh_config y verifica la huella de tu servidor antes de conectar.';
-  } else {
-    hint.textContent = state.configuracion.mysqlListo
-      ? 'Usa la cuenta de tu MySQL local. Estos datos se usan durante esta sesión.'
-      : 'Configura la ruta de mysql.exe e inicia tu instancia de MySQL local.';
-  }
-  byId('setup-user').value = '';
-  byId('setup-password').value = '';
-  byId('setup-password').required = remote;
+  byId('setup-title').textContent = remote ? 'Conecta con el servidor de pruebas' : 'Conecta con MySQL local';
+  byId('setup-hint').textContent = remote
+    ? 'Activa WireGuard antes de conectar. Cinco intentos fallidos seguidos bloquean la cuenta por un día.'
+    : 'Inicia MySQL local. Puedes cambiar la cuenta predeterminada en .env y reiniciar el panel.';
+  byId('host-field').hidden = !remote;
+  byId('setup-host').required = remote;
+  byId('setup-host').value = remote ? config.hostRemoto : '';
+  setAccount(Boolean(defaultUser) && (!remote || config.hostRemoto === config.hostPredeterminado));
   byId('setup-skip').textContent = sequence ? 'Saltar' : 'Cerrar';
   setup.querySelector('.setup-progress').hidden = !sequence;
   setup.querySelectorAll('.setup-progress span')[1].classList.toggle('current', !remote);
   message(byId('setup-result'), '');
   if (!setup.open) setup.showModal();
   updateControls();
-  byId('setup-user').focus();
+  focusAccount();
 }
 
 function advanceSetup() {
@@ -542,27 +574,29 @@ function advanceSetup() {
 async function connect(useProfile) {
   if (connecting || !wizard) return;
   const connection = wizard.connection;
+  const host = connection === 'remota' ? byId('setup-host').value.trim() : undefined;
   connecting = true;
   message(byId('setup-result'), '');
   updateControls();
   try {
     if (useProfile) {
-      await post('/api/mysql/bases', { conexion: connection });
+      await post('/api/mysql/bases', { conexion: connection, host });
     } else {
       const password = byId('setup-password');
       const pending = post(connection === 'remota' ? '/api/mysql/remoto' : '/api/mysql/local',
-        { usuario: byId('setup-user').value, contrasena: password.value });
+        { host, usuario: byId('setup-user').value, contrasena: password.value });
       password.value = '';
       await pending;
     }
     await refresh();
     advanceSetup();
   } catch (error) {
+    await refresh();
     message(byId('setup-result'), error.message, true);
   } finally {
     connecting = false;
     updateControls();
-    if (setup.open) byId('setup-user').focus();
+    if (setup.open) focusAccount();
   }
 }
 
@@ -656,15 +690,24 @@ byId('restore').addEventListener('submit', (event) => {
     respaldoPrevio: byId('backup-before').checked,
   });
 });
-byId('new-mode').addEventListener('change', () => { byId('backup-before').checked = false; restoreMode(); });
+byId('new-mode').addEventListener('change', () => { byId('backup-before').checked = true; restoreMode(); });
 existing.addEventListener('change', restoreMode);
 for (const control of [targetName, confirmation]) control.addEventListener('input', updateControls);
 
 byId('setup-button').addEventListener('click', () => openSetup('remota', true));
 byId('remote-connect').addEventListener('click', () => openSetup('remota'));
 byId('local-connect').addEventListener('click', () => openSetup('local'));
-byId('setup-form').addEventListener('submit', (event) => { event.preventDefault(); connect(false); });
-byId('saved-profile').addEventListener('click', () => connect(true));
+byId('setup-form').addEventListener('submit', (event) => { event.preventDefault(); connect(wizard.useDefault); });
+byId('setup-host').addEventListener('input', () => {
+  const changed = byId('setup-host').value.trim() !== state.configuracion.hostPredeterminado;
+  if (wizard.useDefault && changed) setAccount(false);
+  byId('host-note').hidden = !changed;
+});
+byId('saved-profile').addEventListener('click', () => {
+  if (!wizard.defaultUser) return connect(true);
+  setAccount(!wizard.useDefault);
+  focusAccount();
+});
 byId('setup-skip').addEventListener('click', advanceSetup);
 byId('close-setup').addEventListener('click', () => setup.close());
 setup.addEventListener('cancel', (event) => { if (connecting) event.preventDefault(); });

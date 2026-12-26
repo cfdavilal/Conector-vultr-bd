@@ -22,7 +22,7 @@
   <main class="shell workspace">
     <header class="intro">
       <h1>Respaldos de bases de datos</h1>
-      <p>Descarga una copia desde Vultr o restaura un archivo SQL en tu MySQL local.</p>
+      <p>Activa la VPN para descargar del servidor de pruebas. Puedes restaurar una copia local sin VPN.</p>
     </header>
 
     <section class="storage" aria-labelledby="storage-title">
@@ -41,25 +41,25 @@
         <header class="card-heading">
           <span class="icon arrow" aria-hidden="true">↓</span>
           <div class="card-heading-text">
-            <h2 id="download-title">Descargar desde Vultr</h2>
-            <p id="remote-detail">MySQL remoto por SSH</p>
+            <h2 id="download-title">Descargar respaldo</h2>
+            <p id="remote-detail">MySQL remoto por VPN</p>
           </div>
           <span class="badge" id="remote-status">Por conectar</span>
         </header>
         <form id="download" class="stack card-content">
           <div class="field">
             <div class="spread">
-              <label id="source-label" for="source-trigger">Base de datos en Vultr</label>
+              <label id="source-label" for="source-trigger">Base de datos de origen</label>
               <button type="button" id="remote-connect" class="link-button" disabled>Conectar</button>
             </div>
             <div class="database-picker" id="source-picker">
               <button class="database-trigger" id="source-trigger" type="button" aria-haspopup="listbox" aria-expanded="false"
                       aria-labelledby="source-label source-value" aria-controls="source-options" disabled>
-                <span id="source-value" class="database-value">Conecta con Vultr</span><span class="database-chevron" aria-hidden="true"></span>
+                <span id="source-value" class="database-value">Conecta con el servidor de pruebas</span><span class="database-chevron" aria-hidden="true"></span>
               </button>
               <div class="database-menu" id="source-menu" hidden>
                 <div class="database-search">
-                  <input id="source-search" type="search" role="combobox" aria-label="Buscar base en Vultr" aria-autocomplete="list"
+                  <input id="source-search" type="search" role="combobox" aria-label="Buscar base de origen" aria-autocomplete="list"
                          aria-expanded="false" aria-controls="source-options" placeholder="Buscar base por nombre" autocomplete="off" spellcheck="false">
                 </div>
                 <ul class="database-options" id="source-options" role="listbox" aria-labelledby="source-label"></ul>
@@ -145,7 +145,7 @@
 
           <div id="replace-panel" class="field warning" hidden>
             <p>Se borrará el contenido actual. Detén la aplicación que usa esta base antes de continuar.</p>
-            <label class="check"><input type="checkbox" id="backup-before"> Guardar un respaldo antes de reemplazar</label>
+            <label class="check"><input type="checkbox" id="backup-before" checked> Guardar un respaldo antes de reemplazar</label>
             <label for="confirmation" id="confirmation-label">Escribe el nombre exacto de la base</label>
             <input id="confirmation" placeholder="Confirma la base seleccionada" autocomplete="off" spellcheck="false" disabled>
           </div>
@@ -190,6 +190,11 @@
     <div class="setup-progress" aria-hidden="true"><span class="current"></span><span></span></div>
     <form id="setup-form" class="stack">
       <p id="setup-hint" class="hint"></p>
+      <div class="field" id="host-field">
+        <label for="setup-host">Servidor (host)</label>
+        <input id="setup-host" maxlength="15" placeholder="IPv4 del servidor" autocomplete="off" spellcheck="false">
+        <p class="hint" id="host-note" hidden>Para conectar a otra IP, introduce las credenciales de ese servidor.</p>
+      </div>
       <div class="field">
         <label for="setup-user">Usuario MySQL</label>
         <input id="setup-user" maxlength="128" autocomplete="off" spellcheck="false" required>

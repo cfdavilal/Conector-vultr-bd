@@ -1,0 +1,14 @@
+{
+  "puertoPanel": 8765,
+  "carpetaCopias": "../copias",
+  "puertoMySqlRemoto": 3306,
+  "ipVpnLocal": "192.0.2.2",
+  "compresionRemota": "zstd,zlib,uncompressed",
+  "perfilMySqlLocal": "rrhh-local",
+  "puertoMySqlLocal": 3306,
+  "mysqlExe": "mysql.exe",
+  "powerShellExe": "pwsh.exe",
+  "baseOrigenInicial": "base_pruebas",
+  "baseLocalInicial": "copia_pruebas",
+  "carpetaConexion": "../conexion"
+}
